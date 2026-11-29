@@ -182,7 +182,9 @@ class FakeGraph:
 
     def figures(self, knowledge_id):
         self.calls.append(f"figures:{knowledge_id}")
-        return [dict(row) for row in self.figure_rows.get(knowledge_id, [])] if self._visible(knowledge_id) else []
+        rows = [dict(row) for row in self.figure_rows.get(knowledge_id, [])] if self._visible(knowledge_id) else []
+        self.figure_rows_read = getattr(self, "figure_rows_read", 0) + len(rows)  # as member_rows, for C56
+        return rows
 
     def match(self, source_keys):
         return [{"source_key": row["source_key"], "knowledge_id": i, "grimoire_id": row["grimoire_id"]}
@@ -965,3 +967,96 @@ def test_the_member_queries_keep_their_books_and_order():
     assert params == (9011, 18, 500, 500)
     source.first_members([9011])
     assert "DISTINCT ON (k.knowledge_crystal_id, k.type = 'reference')" in cur.statements[2][0]
+
+
+# --- 0.0.20: the object's figures in a load that comes in pages -----------------------------------
+
+def figured(g, knowledge_id=13):
+    """g with two figures of the object."""
+    g.figure(knowledge_id, "fig-2", "The image of a path", "books/18/figures/fig 2.png", page=7)
+    g.figure(knowledge_id, "fig-9", None, "books/18/figures/fig-9.png", page="vii")
+    return g
+
+
+def figure_reads(g):
+    return [call for call in g.calls if call.startswith("figures")]
+
+
+def test_a_paged_load_gives_the_figures_with_the_object_on_page_1_alone():
+    g = figured(supported(120))
+    obj = game_graph.resolve(g, knowledge_id=13)
+    figures = game_graph.load(g, obj)["object"]["figures"]
+    assert [figure["image"] for figure in figures] == ["fig-2", "fig-9"]
+    for max_chars in (None, 6000):
+        g.calls.clear()
+        pages = all_pages(lambda page: game_graph.load(g, obj, max_chars=max_chars, page=page))
+        assert len(pages) > 1
+        # Page 1 gives the object in full, so its figures, whole and as the plain load gives them. Later pages
+        # only name the object, and no figure is read for them.
+        assert pages[0]["object"]["figures"] == figures
+        assert all("figures" not in answer["object"] for answer in pages[1:])
+        assert figure_reads(g) == ["figures:13"]
+        assert all("figures" not in item for answer in pages for item in answer["component"] + answer["dependencies"])
+        assert max_chars is None or all(door_size(answer) <= max_chars for answer in pages)
+
+
+def test_a_paged_load_of_an_object_without_figures_says_so_only_without_max_chars():
+    g = supported(40)
+    obj = game_graph.resolve(g, knowledge_id=13)
+    assert game_graph.load(g, obj, page=1)["object"]["figures"] == []
+    # With max_chars an empty list is left out, so the answer and where its pages break stay 0.0.20's.
+    capped = all_pages(lambda page: game_graph.load(g, obj, max_chars=6000, page=page))
+    assert len(capped) > 1 and all("figures" not in answer["object"] for answer in capped)
+
+
+def test_the_figures_are_never_cut_and_stay_when_the_object_is_only_named():
+    g = figured(graph())
+    g.objects_by_id[13]["working"] = "step " * 30000
+    obj = game_graph.resolve(g, knowledge_id=13)
+    figures = game_graph.load(g, obj)["object"]["figures"]
+    cut = game_graph.load(g, obj, max_chars=20000)
+    assert door_size(cut) <= 20000 and cut["object"]["cut"] == ["working"]
+    assert cut["object"]["figures"] == figures
+    # Caps too small for the object even cut: it is named, with its figures whole, or the 422 says what fits.
+    lone = figured(graph(), 10)
+    ten = game_graph.resolve(lone, knowledge_id=10)
+    figures = game_graph.load(lone, ten)["object"]["figures"]
+    named = 0
+    for max_chars in range(400, 2000, 10):
+        try:
+            answer = game_graph.load(lone, ten, max_chars=max_chars)
+        except game_graph.TooSmall as exc:
+            assert exc.needed > max_chars
+            continue
+        assert door_size(answer) <= max_chars and answer["object"]["figures"] == figures
+        if "statement" not in answer["object"]:
+            assert set(answer["object"]) == set(game_graph._REFERENCE_KEYS) | {"figures"}
+            named += 1
+    assert named
+
+
+def test_the_objects_figures_are_read_alone_however_many_books_have_pictures():
+    few, many = figured(graph(), 11), figured(in_many_books(300), 11)
+    for n in range(300):  # each other book's copy of "Connected" has a picture too
+        many.figure(20000 + n, f"fig-{n}", f"Connected {n}", f"books/{1000 + n}/figures/fig-{n}.png")
+    for variant in ({}, {"page": 1}, {"max_chars": 6000, "page": 1}):
+        answers = []
+        for g in (few, many):
+            g.calls.clear()
+            g.figure_rows_read = 0
+            answer = game_graph.load(g, game_graph.resolve(g, knowledge_id=11), **variant)
+            assert figure_reads(g) == ["figures:11"] and g.figure_rows_read == 2, variant
+            answer["object"].pop("crystal_size")  # counts the 300 books' copies, as in 0.0.19
+            answers.append(answer)
+        assert answers[0] == answers[1], variant
+        assert [figure["image"] for figure in answers[0]["object"]["figures"]] == ["fig-2", "fig-9"]
+
+
+def test_the_object_route_gives_the_figures_on_its_first_page(client):
+    client.graph.__dict__.update(figured(supported(40)).__dict__)
+    first = client.get("/api/game/graph/object?knowledge_id=13&max_chars=6000", headers=HEADERS).json()
+    assert [figure["image"] for figure in first["object"]["figures"]] == ["fig-2", "fig-9"]
+    assert first["more"] is True and door_size(first) <= 6000
+    second = client.get("/api/game/graph/object?knowledge_id=13&max_chars=6000&page=2", headers=HEADERS).json()
+    assert second["page"] == 2 and "figures" not in second["object"]
+    assert client.keys == [("graph", "demo", 1)] * 2

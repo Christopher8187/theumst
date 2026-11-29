@@ -644,10 +644,11 @@ def _load_pages(source: GraphSource, obj: Mapping[str, Any], *, max_chars: int |
     """The whole support component and what it uses, a page at a time (0.0.20). His words: "we should
     automatically load the support component, i.e. the whole component" (history A4 item 3).
 
-    Page 1 gives the object in full, later pages name it. Every page gives component members in the walk's order,
-    then the dependencies in book order: within max_chars characters when it is given (an item too big alone is
-    cut, and says so in `cut`), else at most LOAD_ITEMS_MOST items. `component_size` and `dependencies_size` count
-    them all and `later` counts those on later pages, so the answer says what it does not hold."""
+    Page 1 gives the object in full, with its figures, later pages name it. Every page gives component members in
+    the walk's order, then the dependencies in book order: within max_chars characters when it is given (an item
+    too big alone is cut, and says so in `cut`), else at most LOAD_ITEMS_MOST items. `component_size` and
+    `dependencies_size` count them all and `later` counts those on later pages, so the answer says what it does
+    not hold."""
     book = int(obj["grimoire_id"])
     start = int(obj["knowledge_id"])
     joined, truncated = _component(source, book, start, {start: str(obj["type"])}, COMPONENT_WALK_MOST)
@@ -689,9 +690,16 @@ def _load_pages(source: GraphSource, obj: Mapping[str, Any], *, max_chars: int |
             yield {**shape(row, False), "used_by": uses[knowledge_id]}, 0
 
     if page == 1:
+        # The object's figures stand with the object where it is given in full: on page 1, read only there. They
+        # are never cut, so a cut object or one only named keeps them. With max_chars the compact shape leaves out
+        # an empty list, so an object without a picture is 0.0.20's to the character and its pages break there.
+        figures = [book_read.figure(row) for row in source.figures(start)]
         head: dict[str, Any] = {**shape(head_row, True), "position": places.get(start), "book_count": total}
+        if figures or max_chars is None:
+            head["figures"] = figures
         if max_chars is not None:
-            head = _shorten(head, max_chars // 2) or reference(head_row, titles)
+            head = _shorten(head, max_chars // 2) or {**reference(head_row, titles),
+                                                      **({"figures": figures} if figures else {})}
     else:
         head = reference(head_row, titles) if max_chars is not None else brief(head_row)
     frame: dict[str, Any] = {
