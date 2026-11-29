@@ -345,7 +345,10 @@ def test_the_three_indexes_serve_the_agents_queries(application):
     with database.transaction() as (_, cur):
         cur.execute("SET LOCAL enable_seqscan = off")
         assert "knowledge_active_crystal_idx" in plan(cur, game_search._CRYSTAL_SIZE_SQL, ([1, 2],))
-        assert "knowledge_active_source_key_idx" in plan(cur, game_search._SOURCE_BY_KEY_SQL, ("key-1",))
+        # The key's query as neighbours() sends it, with and without the book (C76 made {book} a slot).
+        for book, params in (("", ("key-1",)), ("AND s.grimoire_id = %s", ("key-1", 1))):
+            sql = game_search._SOURCE_BY_KEY_SQL.format(book=book)
+            assert "knowledge_active_source_key_idx" in plan(cur, sql, params)
         game_search.book_scope(Recording(cur))
         hidden_sql, hidden_params = sent[0]
         assert "IS DISTINCT FROM 'true'" in hidden_sql
