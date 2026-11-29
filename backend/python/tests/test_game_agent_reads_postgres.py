@@ -23,8 +23,8 @@ from app import database, reviewed_migrations
 from app.config import get_settings
 from app.main import create_app
 from app.security import hash_password, hash_secret
-from app.services import game_search
-from app.services.book_ingestion import _upsert_book, _upsert_objects, _upsert_sections
+from app.services import game_graph, game_search
+from app.services.book_ingestion import _upsert_book, _upsert_objects, _upsert_sections, _write_image_rows
 
 pytestmark = pytest.mark.skipif(
     os.getenv("THEUMST_GAME_AGENT_DB_TESTS") != "1", reason="Explicit isolated PostgreSQL acceptance only"
@@ -260,6 +260,53 @@ def test_the_graph_reads_answer_from_postgresql_and_count_as_graph(client):
     missing = client.get("/api/game/search/neighbours", params={"knowledge_id": hidden["lem"]}, headers=headers)
     assert missing.status_code == 404 and missing.json()["code"] == "not_found"
     assert counted(reader) == ({"graph": 10, "search": 1}, {"graph": 10, "search": 1})
+
+
+def pictures(grimoire_id: int, knowledge_id: int, names: list[str]) -> None:
+    """Figures of one object, written as an upload's _finalize_images writes them."""
+    with database.transaction() as (_, cur):
+        _write_image_rows(cur, [
+            {"section_id": None, "knowledge_id": knowledge_id, "source_image_id": name,
+             "semantic_context_name": f"Figure {name}", "storage_key": f"books/{grimoire_id}/images/{name}.png",
+             "url": f"https://bucket.invalid/{name}", "metadata": {"page": 3}, "link_type": "figure",
+             "knowledge_ids": [knowledge_id]}
+            for name in names
+        ], grimoire_id)
+
+
+def test_an_objects_figures_are_read_from_the_object_alone_however_many_books(client):
+    # 0.0.20: the object route names its object's figures with one query that starts at the object's own
+    # links, so more books, each with figures, change neither the answer nor how it is read.
+    objects = [{"source_key": "fig", "section_source_key": "one", "type": "theorem", "name": "A pictured theorem",
+                "statement": "See the figure."},
+               {"source_key": "plain", "section_source_key": "one", "type": "definition", "statement": "No figure."}]
+    shown = book("Geometry", demo=True, objects=objects)
+    pictures(shown["grimoire_id"], shown["fig"], ["fig-a", "fig-b"])
+    headers = account("betatester")["headers"]
+
+    def figures(knowledge_id):
+        answer = client.get("/api/game/graph/object", params={"knowledge_id": knowledge_id}, headers=headers)
+        assert answer.status_code == 200, answer.text
+        return answer.json()["object"]["figures"]
+
+    first = figures(shown["fig"])
+    assert [(row["image"], row["url"], row["page"]) for row in first] == [
+        ("fig-a", f"/api/v1/storage/books/{shown['grimoire_id']}/images/fig-a.png", 3),
+        ("fig-b", f"/api/v1/storage/books/{shown['grimoire_id']}/images/fig-b.png", 3)]
+    assert figures(shown["plain"]) == []
+    for n in range(20):
+        other = book(f"Geometry {n}", demo=True, objects=objects)
+        pictures(other["grimoire_id"], other["fig"], [f"fig-{n}-a", f"fig-{n}-b"])
+    assert figures(shown["fig"]) == first and figures(shown["plain"]) == []
+
+    # With table scans turned off, every table of the query is read through an index from the object: its
+    # row, its book, its two kinds of figure link, and each image and the book it is stored under.
+    with database.transaction() as (_, cur):
+        cur.execute("SET LOCAL enable_seqscan = off")
+        cur.execute("EXPLAIN " + game_graph._OBJECT_FIGURES, (shown["fig"],) * 3)
+        plan = " ".join(row["QUERY PLAN"] for row in cur.fetchall())
+    assert "Seq Scan" not in plan, plan
+    assert "book_image_knowledge_object_idx" in plan and "book_image_knowledge_idx" in plan, plan
 
 
 def test_an_account_without_web_demo_access_reads_nothing_and_counts_nothing(client):

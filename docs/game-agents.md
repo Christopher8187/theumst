@@ -137,12 +137,17 @@ Every graph route reads PostgreSQL only and touches no vector. A route that take
 `GET /api/game/graph/object?knowledge_id=44630`, or `?source_key=...&grimoire_id=18`: what the tutor loads at a claim.
 
 ```json
-{"object": { /* one object */ "working": "*Proof.* ...", "working_summary": "...", "position": 193, "book_count": 1408 },
+{"object": { /* one object */ "working": "*Proof.* ...", "working_summary": "...", "position": 193, "book_count": 1408,
+            "figures": [{"image": "fig-0207-1", "url": "/api/v1/storage/books/18/images/fig-0207-1.png",
+                         "caption": "The image of a connected space under a continuous map", "page": 221,
+                         "updated_at": "2026-11-22T14:31:07Z"}] },
  "component": [{ /* one object */ "working": "...", "working_summary": "", "why": "supports", "of": 44630,
                 "far": false, "away": {"objects": 3, "direction": "earlier", "chapter": ""}}],
  "component_truncated": false,
  "dependencies": [{ /* one object */ "used_by": [44630, 44628]}], "dependencies_truncated": false}
 ```
+
+- `figures` (0.0.20): the object's own figures, each exactly as the game's book gives it in that object's `figures` ([game accounts](game-accounts.md#books-and-notes), `book_read.figure`): `image` the upload's image id, `url` the governed storage route, `caption` the figure's caption or null, `page` its page when a number, else null, and `updated_at`, which changes when an upload stores the image again. Only active figures of an object of a book the Web Demo shows, stored under a book it shows and with a storage key, in `book_image_id` order; `[]` when it has none. So every `url` is one that `POST /api/game/grimoires/{grimoire_id}/figures`, with the object's `grimoire_id` and the same key, sends rather than names `missing`: the game fetches a copied object's pictures there without downloading its book. The figures are read by one query for the one object, so the route's cost does not grow with the number of books. Only `object` has them: a member of `component` and a dependency do not. Before 0.0.20 the object has no `figures`.
 
 - `component`: the object's support component, the object itself left out, each member with its workings. It is found in the object's book by the `supports` arrows both ways and the detached proofs, level by level, until no more are found or 24 objects are held with the object, as the game's tutor stage reads it (`component_truncated`). `why` and `of` say how a member joined: `supports` (it supports `of`), `supported_by`, `proof_of` (it is a detached proof of `of`) or `proved_by`.
 - A detached proof proves the last object before it in book order, among what it uses, that is a theorem, a semantic theorem or a supporting lemma: the game's own rule.
