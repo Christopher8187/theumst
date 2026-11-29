@@ -79,10 +79,11 @@ def _ids(values: list[str] | None, field: str, most: int) -> list[int] | None:
             part = part.strip()
             if not part:
                 continue
-            if not part.isdigit() or not 1 <= int(part) <= _INT_MAX:
+            number = _whole(part, 1, _INT_MAX)
+            if number is None:
                 raise _invalid(f"{field} holds ids from 1 to {_INT_MAX}", field)
-            if int(part) not in out:
-                out.append(int(part))
+            if number not in out:
+                out.append(number)
     if len(out) > most:
         raise _invalid(f"{field} holds at most {most} ids", field)
     return out

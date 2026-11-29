@@ -1168,3 +1168,17 @@ def test_a_page_number_with_one_more_digit_moves_no_item():
         assert len(pages) > 10 and all(door_size(answer) <= max_chars for answer in pages)
         assert [m["knowledge_id"] for answer in pages for m in answer["members"]] == expected, max_chars
         assert game_graph.crystal(g, 9700, max_chars=max_chars, page=len(pages) + 1)["members"] == []
+
+
+def test_odd_ids_in_objects_and_leave_out_answer_422_not_500(client):
+    # str.isdigit() is true for "²" and other digits int() refuses, and int() refuses a run of more than 4,300
+    # digits: each ended in an unhandled ValueError (the reader's routes_check.py).
+    base = "/api/game/graph/closure?direction=down&reader_grimoire_id=18"
+    for query, field in (("&objects=%C2%B2", "objects"), ("&objects=13,%D9%A1%D9%A2", "objects"),
+                         ("&objects=" + "9" * 5000, "objects"), ("&objects=" + "0" * 11 + "13", "objects"),
+                         ("&knowledge_id=13&leave_out=%C2%B2", "leave_out"),
+                         ("&knowledge_id=13&leave_out=9011," + "1" * 5000, "leave_out")):
+        response = client.get(base + query, headers=HEADERS)
+        assert response.status_code == 422, query[:40]
+        assert response.json()["code"] == "invalid_request" and response.json()["errors"][0]["field"] == field
+    assert client.get(base + "&objects=0013,52", headers=HEADERS).status_code == 200  # ten digits or fewer
