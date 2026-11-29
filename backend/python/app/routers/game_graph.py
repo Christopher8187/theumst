@@ -10,6 +10,10 @@ counts once as the `graph` kind of the key's per-minute allowance, the tier's nu
 `character` do. Only active objects of the books the Web Demo shows are read, inside each query
 (services/game_graph.py). Errors are /api/game's {"code", "detail"}. docs/game-agents.md gives the
 shapes.
+
+Since 0.0.20 the object, crystal, uses, used-by and closure routes come a page at a time within a cap on
+characters, but only with paged=true: without it max_chars and page are dropped unread and each answers as
+in 0.0.19.
 """
 from __future__ import annotations
 
