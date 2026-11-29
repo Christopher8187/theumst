@@ -992,10 +992,10 @@ def test_a_paged_load_gives_the_figures_with_the_object_on_page_1_alone():
         pages = all_pages(lambda page: game_graph.load(g, obj, max_chars=max_chars, page=page))
         assert len(pages) > 1
         # Page 1 gives the object in full, so its figures, whole and as the plain load gives them. Later pages
-        # only name the object, and no figure is read for them.
+        # only name the object. With max_chars each page reads them, one query, to lay out page 1 as page 1 was.
         assert pages[0]["object"]["figures"] == figures
         assert all("figures" not in answer["object"] for answer in pages[1:])
-        assert figure_reads(g) == ["figures:13"]
+        assert figure_reads(g) == ["figures:13"] * (1 if max_chars is None else len(pages))
         assert all("figures" not in item for answer in pages for item in answer["component"] + answer["dependencies"])
         assert max_chars is None or all(door_size(answer) <= max_chars for answer in pages)
 
@@ -1110,3 +1110,45 @@ def test_with_paged_max_chars_and_page_act_and_are_checked(client):
         assert client.get(path.replace("paged=true", f"paged={value}") + "&page=2", headers=HEADERS).json()["page"] == 2
     unclear = client.get(path.replace("paged=true", "paged=maybe"), headers=HEADERS)
     assert unclear.status_code == 422 and unclear.json()["errors"][0]["field"] == "query.paged"
+
+
+# --- 0.0.20: pages that meet, whichever page is asked (the independent read, 29 November) ---------
+
+PROOF = ("Let $x\\in X$ and choose an open set $U\\ni x$ with $f(U)\\subseteq V$; then by the lemma the family "
+         "covers $X$, and a finite subfamily does too. ")
+
+
+def load_items(answer):
+    return ([("component", m["knowledge_id"]) for m in answer["component"]]
+            + [("dependencies", d["knowledge_id"]) for d in answer["dependencies"]])
+
+
+def test_the_objects_pages_give_every_item_once_when_its_proof_is_long():
+    # A real proof makes page 1, which gives the object in full, far bigger than a later page, which names it. Each
+    # request lays out every page before it, so each page must be laid out in its own frame's room: page 1 in page
+    # 1's, the rest in the later pages'. The tests' other proofs are a few words, which hid it.
+    g = graph()
+    g.objects_by_id[13]["working"] = PROOF * 110  # about 15,000 characters
+    for n in range(30):
+        g.obj(400 + n, R, 111, "supporting_lemma", 9400 + n, name=f"Lemma {n}", label=f"Lemma 4.{n}",
+              statement=f"Step {n} of the proof.", working=PROOF * 10, order=200 + n)
+        g.supports(400 + n, 13)
+    for n in range(20):
+        g.obj(500 + n, R, 111, "definition", 9500 + n, name=f"Definition {n}", statement="A definition " * 10,
+              order=300 + n)
+        g.uses(13, 500 + n)
+    obj = game_graph.resolve(g, knowledge_id=13)
+    [whole] = all_pages(lambda page: game_graph.load(g, obj, page=page))  # one page: under 100 items
+    expected = load_items(whole)
+    assert len(expected) == 3 + 30 + 2 + 20
+    for max_chars in (12000, 20000, 32000, 50000):
+        pages = all_pages(lambda page: game_graph.load(g, obj, max_chars=max_chars, page=page))
+        given = []
+        for answer in pages:
+            given += load_items(answer)
+            left = expected[len(given):]
+            assert answer["later"] == {"component": sum(kind == "component" for kind, _ in left),
+                                       "dependencies": sum(kind == "dependencies" for kind, _ in left)}, max_chars
+            assert door_size(answer) <= max_chars
+        assert given == expected, (max_chars, [item for item in expected if item not in given])
+        assert len(pages) > 1 and pages[0]["object"]["working"].startswith("Let $x")

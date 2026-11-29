@@ -505,11 +505,18 @@ class _Page:
 
 def _page(entries: Iterable[tuple[dict[str, Any], int]], number: int, *, room: int | None = None,
           budget: int | None = None, most: int | None = None, titles: Mapping[int, str] | None = None,
-          book: Callable[[dict[str, Any]], int] | None = None) -> _Page:
+          book: Callable[[dict[str, Any]], int] | None = None, first_room: int | None = None) -> _Page:
     """Page `number` (from 1) of the entries, each (item, words). Pages follow each other and each holds at least one
     item; an item joins the page while the page's characters stay within room (each item with the ", " before it,
     and its book's title the first time the page names that book), its words within budget, and its items at most
-    `most`. A page past the last is empty."""
+    `most`. A page past the last is empty.
+
+    With first_room, page 1 has that room and the later pages room, whichever page is asked, so the pages meet
+    when page 1's frame is bigger (the object route's page 1 gives the object in full). Page 1 then holds no item
+    when its first item does not fit there; that item, fitted to room, starts page 2."""
+    def room_of(at: int) -> int | None:
+        return first_room if at == 1 and first_room is not None else room
+
     def cost(item: dict[str, Any], books: Mapping[str, str]) -> int:
         if room is None:
             return 0
@@ -522,9 +529,11 @@ def _page(entries: Iterable[tuple[dict[str, Any], int]], number: int, *, room: i
     page = _Page([], 0, 0)
     for index, (item, words_) in enumerate(entries):
         size = cost(item, page.books)
-        if page.items and ((room is not None and used + size > room)
-                           or (budget is not None and page.words + words_ > budget)
-                           or (most is not None and len(page.items) >= most)):
+        limit = room_of(at)
+        full = limit is not None and used + size > limit
+        if (page.items and (full or (budget is not None and page.words + words_ > budget)
+                            or (most is not None and len(page.items) >= most))
+                or (not page.items and at == 1 and first_room is not None and full)):
             if at == number:
                 page.more = True
                 return page
@@ -689,19 +698,24 @@ def _load_pages(source: GraphSource, obj: Mapping[str, Any], *, max_chars: int |
         for knowledge_id, row in _rows_of(source, dependencies):
             yield {**shape(row, False), "used_by": uses[knowledge_id]}, 0
 
-    if page == 1:
-        # The object's figures stand with the object where it is given in full: on page 1, read only there. They
-        # are never cut, so a cut object or one only named keeps them. With max_chars the compact shape leaves out
-        # an empty list, so an object without a picture is 0.0.20's to the character and its pages break there.
+    # Later pages name the object. Page 1 gives it in full, so with max_chars its frame is bigger, and every page is
+    # laid out with page 1 in page 1's room and the rest in the later pages' (the independent read's finding 1).
+    later_head = reference(head_row, titles) if max_chars is not None else brief(head_row)
+    head = later_head
+    if page == 1 or max_chars is not None:
+        # The object's figures stand with the object where it is given in full: on page 1. With max_chars page
+        # 1's size is needed on every page, so they are read on every page and given on page 1 only. They are
+        # never cut, so a cut object or one only named keeps them. With max_chars the compact shape leaves out an
+        # empty list, so an object without a picture answers without the key.
         figures = [book_read.figure(row) for row in source.figures(start)]
-        head: dict[str, Any] = {**shape(head_row, True), "position": places.get(start), "book_count": total}
+        first_head: dict[str, Any] = {**shape(head_row, True), "position": places.get(start), "book_count": total}
         if figures or max_chars is None:
-            head["figures"] = figures
+            first_head["figures"] = figures
         if max_chars is not None:
-            head = _shorten(head, max_chars // 2) or {**reference(head_row, titles),
-                                                      **({"figures": figures} if figures else {})}
-    else:
-        head = reference(head_row, titles) if max_chars is not None else brief(head_row)
+            first_head = _shorten(first_head, max_chars // 2) or {**reference(head_row, titles),
+                                                                  **({"figures": figures} if figures else {})}
+        if page == 1:
+            head = first_head
     frame: dict[str, Any] = {
         "object": head, "component": [], "component_size": len(members), "component_truncated": truncated,
         "dependencies": [], "dependencies_size": len(dependencies), "dependencies_truncated": False,
@@ -712,8 +726,13 @@ def _load_pages(source: GraphSource, obj: Mapping[str, Any], *, max_chars: int |
     else:
         titles.setdefault(book, str(head_row.get("book_title") or ""))
         frame["books"] = {str(book): titles[book]}  # the component and what it uses are all in the object's book
-        room = _room(frame, max_chars)
-        found = _page(_fitted(items(), room, max_chars), page, room=room)
+        if page == 1:
+            first_room = _room(frame, max_chars)
+            room = _room({**frame, "object": later_head}, max_chars)
+        else:
+            room = _room(frame, max_chars)
+            first_room = max(0, max_chars - chars({**frame, "object": first_head, "page": 1}))
+        found = _page(_fitted(items(), room, max_chars), page, room=room, first_room=first_room)
     on_page = found.items
     return {
         **frame,
