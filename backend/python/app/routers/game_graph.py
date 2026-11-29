@@ -103,7 +103,8 @@ def _answer(read, *args, **kwargs) -> dict[str, Any]:
 def get_object(request: Request, knowledge_id: KnowledgeId = None, source_key: SourceKey = None,
                grimoire_id: BookId = None, max_chars: MaxChars = None, page: Page = None):
     """One object in full with its support component in full and what the component uses (history A4).
-    With max_chars or page (0.0.20) the whole component, a page at a time."""
+    With max_chars or page (0.0.20) the whole component, a page at a time. Since 0.0.20 the object names
+    its figures, whose urls POST /api/game/grimoires/{id}/figures sends; in pages, on page 1 only."""
     _named(knowledge_id, source_key)
     _reader(request)
     with transaction() as (_, cur):

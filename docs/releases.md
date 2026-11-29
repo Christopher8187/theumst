@@ -4,6 +4,24 @@ Theumst 0.0.19 is the current release, published as [v0.0.19](https://github.com
 
 Christopher selected 0.0.7 for that delivery, superseding the previously proposed 0.0.4 and correcting the earlier 0.2.x numbering. 0.0.8 and 0.0.9 continue it. Historical tags remain unchanged. API compatibility metadata and third-party package versions remain independent.
 
+## 0.0.20 release notes
+
+0.0.20 joins two branches made from v0.0.19's record (57b69d3), `agents-0.0.20` (01f41ac) and `game-object-figures-0.0.20` (209e47c), as `release-0.0.20`; Christopher chose on 29 November 2026 to send them out together. It needs no migration and no new setting, and the Web Demo build stays 0.0.7. A request without the new parameters answers as in 0.0.19, except for the object route's `figures` and neighbours by a shared key, both below. It changes seven things:
+
+- The object, crystal, uses, used-by and closure routes take `max_chars` and `page` (C33). With `max_chars` the answer stays within that many characters as the door hands it to an agent: compact, a page at a time, an item too big alone cut with ` [cut]`, and 422 with the least that fits when even that cannot fit. `page` alone shows what lies past a closure's word budget.
+- With `max_chars` or `page` the object route loads the whole support component (C60): up to 2,000 members, then what they use, in pages, with `component_size`, `dependencies_size` and `later`. Without them it still stops at 24 objects.
+- The closure takes `objects`, at most 100, for one walk from all of them, so a crystal they share is counted once, and `leave_out`, at most 500 crystals that are never entered (C57).
+- Neighbours by `source_key` take `grimoire_id`, and a key that two books share answers 409 `ambiguous` without it, as the graph routes do, instead of the neighbours of the lowest id (C76).
+- An upload writes its own book's words to the word index once its objects are committed and deletes those of the objects it turned off, and a submission writes its object's (C55). The upload's answer gains `word_index`. A failure keeps the upload, logs a warning and answers `{"state": "failed"}`, so the command can write the words later.
+- Reads that do not grow with the number of books (C56): the closure's walk reads a crystal's members only in the books it needs, the crystal route reads its count and 500 members at a time, and the latcher's name matches are ranked by the text's words among names of one length instead of being the first 256 in the store.
+- The object route's `object` names its `figures`, each `image`, `url`, `caption`, `page` and `updated_at`, exactly as the game's whole-book read gives that object's, read by one query for the one object. Every url is one that `POST /api/game/grimoires/{id}/figures` sends with the same key, so the game can show the pictures of a copied object from a book the reader's PC does not hold. An object without a picture has `[]`. In pages only page 1 has them, and with `max_chars` an object without a picture has no `figures` key.
+
+[Game agents' reads](game-agents.md) owns the routes, and says that nothing calls the match route in 0.0.20 (C77).
+
+The deploy's own rebuild of the whole-book reads finds every book unchanged, since 0.0.20 does not change them. The deploy does not fill the word index. Straight after 0.0.20 starts, run `python -m scripts.fill_word_index` in the backend container, then the same with `--check`, which must exit 0 with `0 missing` and `0 stale found` ([operations](operations.md#word-index)): a book uploaded under 0.0.19 after its fill has no words, and one uploaded again kept its old words. A second run changes nothing. From then on each upload and submission writes its own.
+
+Going back to 0.0.19 needs nothing undone, since no schema changed. It ignores parameters it does not know, so a request with `max_chars` or `page` gets 0.0.19's whole answer, a closure asked with `objects` alone answers 422, and the object has no `figures`. Uploads under 0.0.19 stop writing their words, so after coming forward again run the command. `test_game_agent_reads_postgres.py` and `test_book_read_postgres.py` check the figures against PostgreSQL with `THEUMST_GAME_AGENT_DB_TESTS=1` and `THEUMST_BOOK_READ_DB_TESTS=1`.
+
 ## 0.0.19 release notes
 
 0.0.19 joins two branches made from v0.0.18's record (2e8250f), `agents-search-0.0.19` and `agents-graph-0.0.19`, as `agents-0.0.19`. It lets UMST's agents ask theumst.com about every book the Web Demo shows, so the reader's PC keeps nothing about books and never receives a vector. It changes no existing answer's shape, and the Web Demo build stays 0.0.7. It changes three things:
