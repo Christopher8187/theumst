@@ -914,6 +914,64 @@ def test_a_figure_batch_counts_each_url_in_the_minute_and_gives_back_what_it_nev
         set_window(0)
 
 
+def test_the_graphs_object_names_the_figures_of_the_games_book_and_the_batch_serves_them(client, player, publisher,
+                                                                                        illustrated, monkeypatch):
+    # Since 0.0.20 GET /api/game/graph/object gives its object's figures as the game's book gives that object's,
+    # so the game can show the pictures of an object of a book the reader's PC does not hold: it sends their
+    # urls to the figure batches with the same key, and to no other route.
+    grimoire_id = illustrated["grimoire_id"]
+    book_answer = game_book(client, player, grimoire_id).json()
+    shown, named = {}, {}
+    for item in book_answer["objects"]:
+        response = client.get("/api/game/graph/object", params={"knowledge_id": item["id"]}, headers=player["headers"])
+        assert response.status_code == 200, response.text
+        figures = response.json()["object"]["figures"]
+        assert figures == item["figures"], item["source_key"]
+        shown[item["source_key"]] = [figure["image"] for figure in figures]
+        named.update((figure["url"], figure["updated_at"]) for figure in figures)
+    # fig-a links two objects, fig-legacy only by book_image.knowledge_id; fig-old is inactive; scans are no figures.
+    assert shown == {"def-open": ["fig-a"], "thm-union": ["fig-a"], "thm-ivt": ["fig-legacy"], "ex-1": [],
+                     "def-open-again": []}
+    monkeypatch.setattr(storage, "read_bytes", lambda key: b"\x89PNG figure " + key.encode())
+    batch = client.post(f"/api/game/grimoires/{grimoire_id}/figures", headers=player["headers"],
+                        json={"urls": list(named)})
+    assert batch.status_code == 200, batch.text
+    body = batch.json()
+    assert [figure["url"] for figure in body["figures"]] == list(named)
+    assert body["missing"] == [] and body["later"] == []
+    assert all(figure["updated_at"] == named[figure["url"]] for figure in body["figures"])
+
+    # Two figures the batches would answer missing are left out, though the game's book names them: one with no
+    # storage key, and one stored under a hidden book. No upload makes either; they are made by hand here.
+    visible = upload(client, publisher, manifest(f"pictured-{uuid4().hex[:6]}"))["grimoire_id"]
+    hidden_book = manifest(f"pictured-hidden-{uuid4().hex[:6]}")
+    hidden_book["book"]["metadata"]["demo"] = False
+    hidden = upload(client, publisher, hidden_book)["grimoire_id"]
+    ids = ids_by_key(visible)
+
+    def first_section(book_id):
+        return sql_one("SELECT section_id FROM section WHERE grimoire_id = %s AND source_key = 's1'",
+                       (book_id,))["section_id"]
+
+    book_ingestion._finalize_images([
+        image(visible, first_section(visible), "fig-kept", [ids["ex-1"]], "figure", page=9),
+        {**image(visible, first_section(visible), "fig-keyless", [ids["ex-1"]], "figure"), "storage_key": ""},
+    ], visible)
+    book_ingestion._finalize_images(
+        [image(hidden, first_section(hidden), "fig-elsewhere", [ids["ex-1"]], "figure")], hidden)
+    assert build_book_reads.run([visible], out=io.StringIO()) == 0
+    in_book = next(item for item in game_book(client, player, visible).json()["objects"] if item["id"] == ids["ex-1"])
+    assert [figure["image"] for figure in in_book["figures"]] == ["fig-kept", "fig-keyless", "fig-elsewhere"]
+    figures = client.get("/api/game/graph/object", params={"knowledge_id": ids["ex-1"]},
+                         headers=player["headers"]).json()["object"]["figures"]
+    assert figures == in_book["figures"][:1]
+    assert figures[0]["page"] == 9 and figures[0]["caption"] == "figure fig-kept"
+    batch = client.post(f"/api/game/grimoires/{visible}/figures", headers=player["headers"],
+                        json={"urls": [figure["url"] for figure in in_book["figures"]]}).json()
+    assert [figure["url"] for figure in batch["figures"]] == [figures[0]["url"]]
+    assert batch["missing"] == [figure["url"] for figure in in_book["figures"][1:]]
+
+
 @pytest.mark.parametrize("tag", ['"{v}"', 'W/"{v}"', '"stale", "{v}"', "*"])
 def test_the_kept_version_answers_304(client, player, book, tag):
     version = game_row(book["grimoire_id"])["version"]

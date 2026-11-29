@@ -4,12 +4,15 @@ FakeGraph answers each GraphSource method from a small graph of three books, one
 SqlGraph answers it from PostgreSQL: active objects of visible books only. The service's logic (the
 support component, detached proofs, the walk over crystals, the word budget, sections and book order)
 runs on it unchanged. The SQL itself is checked for its visibility filter on a recording cursor; the
-checks on theumst.com run each route once against the 28 books.
+checks on theumst.com run each route once against the 28 books. Since 0.0.20 the object route names
+its object's figures; test_book_read_postgres.py checks them against the game's book and its figure
+batches in PostgreSQL.
 """
 from __future__ import annotations
 
 import json
 from contextlib import contextmanager
+from datetime import datetime, timezone
 
 import pytest
 from fastapi import FastAPI
@@ -32,6 +35,7 @@ class FakeGraph:
         self.objects_by_id: dict[int, dict] = {}
         self.edges: list[tuple[int, str, int, int]] = []
         self.scans: dict[int, tuple[list, object]] = {}
+        self.figure_rows: dict[int, list[dict]] = {}
         self.calls: list[str] = []
 
     # building
@@ -57,6 +61,15 @@ class FakeGraph:
 
     def supports(self, supporter, supported):
         self.edges.append((self.objects_by_id[supporter]["grimoire_id"], "supports", supporter, supported))
+
+    def figure(self, knowledge_id, source_image_id, caption, storage_key, *, page=None,
+               at=datetime(2026, 11, 20, 9, 30, tzinfo=timezone.utc)):
+        """A figure of the object, as SqlGraph.figures reads it: only active ones, stored under a shown book."""
+        self.figure_rows.setdefault(knowledge_id, []).append({
+            "source_image_id": source_image_id, "semantic_context_name": caption, "storage_key": storage_key,
+            "url": f"https://bucket.invalid/{source_image_id}", "metadata": {} if page is None else {"page": page},
+            "updated_at": at,
+        })
 
     # reading
     def _visible(self, knowledge_id):
@@ -167,6 +180,10 @@ class FakeGraph:
     def pages(self, knowledge_id):
         return self.scans.get(knowledge_id, ([], None))
 
+    def figures(self, knowledge_id):
+        self.calls.append(f"figures:{knowledge_id}")
+        return [dict(row) for row in self.figure_rows.get(knowledge_id, [])] if self._visible(knowledge_id) else []
+
     def match(self, source_keys):
         return [{"source_key": row["source_key"], "knowledge_id": i, "grimoire_id": row["grimoire_id"]}
                 for i, row in sorted(self.objects_by_id.items())
@@ -270,6 +287,62 @@ def test_the_component_stops_at_its_limit():
     answer = game_graph.load(g, game_graph.resolve(g, knowledge_id=13))
     assert len(answer["component"]) == game_graph.COMPONENT_MEMBERS - 1
     assert answer["component_truncated"] is True
+
+
+# --- the object's figures (0.0.20) ----------------------------------------------------------
+
+# The object's fields in 0.0.19's answer: one object, its workings and its place in its book.
+OBJECT_0019 = {*game_graph.OBJECT_KEYS, "working", "working_summary", "position", "book_count"}
+LOAD_0019 = {"object", "component", "component_truncated", "dependencies", "dependencies_truncated"}
+
+
+def test_load_names_the_objects_figures_as_the_games_book_does():
+    g = graph()
+    g.figure(13, "fig-2", "The image of a path", "books/18/figures/fig 2.png", page=7,
+             at=datetime(2026, 11, 20, 9, 30, 15, 123456, tzinfo=timezone.utc))
+    g.figure(13, "fig-9", None, "books/18/figures/fig-9.png", page="vii", at=datetime(2026, 11, 21, 8, 0))
+    g.figure(12, "fig-4", "A clopen set", "books/18/figures/fig-4.png")
+    answer = game_graph.load(g, game_graph.resolve(g, knowledge_id=13))
+    # Each as the game's whole-book read gives it: the governed storage url, the page when a number, UTC to
+    # the second (a naive time is UTC), in the order SqlGraph reads them.
+    assert answer["object"]["figures"] == [
+        {"image": "fig-2", "url": "/api/v1/storage/books/18/figures/fig%202.png", "caption": "The image of a path",
+         "page": 7, "updated_at": "2026-11-20T09:30:15Z"},
+        {"image": "fig-9", "url": "/api/v1/storage/books/18/figures/fig-9.png", "caption": None, "page": None,
+         "updated_at": "2026-11-21T08:00:00Z"},
+    ]
+    assert set(answer["object"]) == OBJECT_0019 | {"figures"} and set(answer) == LOAD_0019
+    # Only the object asked about: a member of its component and its dependencies keep 0.0.19's fields.
+    assert [member["knowledge_id"] for member in answer["component"]] == [12, 31, 14]
+    assert all("figures" not in row for row in answer["component"] + answer["dependencies"])
+    # One read, for the one object, whatever its load holds.
+    assert [call for call in g.calls if call.startswith("figures")] == ["figures:13"]
+
+
+def test_an_object_without_figures_answers_as_before_with_an_empty_list():
+    g = graph()
+    for knowledge_id in (10, 11, 12, 13, 14, 31, 40, 50, 51, 52, 53, 55):
+        answer = game_graph.load(g, game_graph.resolve(g, knowledge_id=knowledge_id))
+        assert set(answer) == LOAD_0019
+        assert set(answer["object"]) == OBJECT_0019 | {"figures"}, knowledge_id
+        assert answer["object"]["figures"] == []
+        assert all("figures" not in row for row in answer["component"] + answer["dependencies"])
+
+
+def test_each_figures_url_names_its_storage_key_as_the_figures_route_reads_it():
+    # POST /api/game/grimoires/{id}/figures takes a url naming /api/v1/storage/<key>, percent-encoded as the
+    # game's book writes it (game._figure_key); test_book_read_postgres.py sends these urls to it.
+    g = graph()
+    keys = ["books/18/figures/fig 2.png", "books/18/figures/Größe (a)+b.png", "books/18/figures/50%?#.png"]
+    for n, key in enumerate(keys):
+        g.figure(13, f"fig-{n}", f"Figure {n}", key)
+    figures = game_graph.load(g, game_graph.resolve(g, knowledge_id=13))["object"]["figures"]
+    assert [figure["url"] for figure in figures] == [
+        "/api/v1/storage/books/18/figures/fig%202.png",
+        "/api/v1/storage/books/18/figures/Gr%C3%B6%C3%9Fe%20%28a%29%2Bb.png",
+        "/api/v1/storage/books/18/figures/50%25%3F%23.png",
+    ]
+    assert [game._figure_key(figure["url"]) for figure in figures] == keys
 
 
 def test_resolve_by_source_key_refuses_hidden_and_ambiguous():
@@ -426,11 +499,29 @@ DEMO = "source_metadata->>'demo' = 'true'"
     lambda s: s.member_count(9),
     lambda s: s.pages(1),
     lambda s: s.match(["k"]),
+    lambda s: s.figures(1),
 ])
 def test_every_query_keeps_to_visible_books(call):
     cur = RecordingCursor()
     call(SqlGraph(cur))
     assert cur.statements and DEMO in cur.statements[0][0]
+
+
+def test_the_figures_are_one_query_by_the_objects_own_links():
+    cur = RecordingCursor([{"source_image_id": "fig-2", "storage_key": "books/18/figures/fig-2.png"}])
+    rows = SqlGraph(cur).figures(13)
+    assert rows == [{"source_image_id": "fig-2", "storage_key": "books/18/figures/fig-2.png"}]
+    [(sql, params)] = cur.statements
+    assert params == (13, 13, 13)
+    # The game's book's links (book_read._FIGURES) for this one object: a figure link, or the one an upload
+    # before migration 012 kept in book_image.knowledge_id; never a page scan.
+    assert "SELECT b.book_image_id FROM book_image b WHERE b.knowledge_id = %s" in sql
+    assert "l.link_type = 'figure' AND l.knowledge_id = %s" in sql and "'page'" not in sql
+    # What the figure batches serve (book_read._FIGURE_KEYS): an active image with a storage key, stored under
+    # a shown book, of an active object of a shown book.
+    assert "bi.is_active" in sql and "bi.storage_key <> ''" in sql and "k.knowledge_id = %s AND k.is_active" in sql
+    assert sql.count(DEMO) == 2
+    assert sql.endswith("ORDER BY bi.book_image_id")
 
 
 def test_queries_bind_their_values():
@@ -504,6 +595,17 @@ def test_each_route_answers_once(client, path):
     assert response.status_code == 200, response.text
     assert response.headers["cache-control"] == "no-store"
     assert client.keys == [("graph", "demo", 1)]
+
+
+def test_the_object_route_gives_its_figures_and_counts_once(client):
+    client.graph.figure(13, "fig-2", "The image of a path", "books/18/figures/fig 2.png", page=7)
+    response = client.get("/api/game/graph/object?source_key=k13", headers=HEADERS)
+    assert response.status_code == 200, response.text
+    assert response.json()["object"]["figures"] == [
+        {"image": "fig-2", "url": "/api/v1/storage/books/18/figures/fig%202.png", "caption": "The image of a path",
+         "page": 7, "updated_at": "2026-11-20T09:30:00Z"}]
+    assert client.get("/api/game/graph/object?knowledge_id=10", headers=HEADERS).json()["object"]["figures"] == []
+    assert client.keys == [("graph", "demo", 1)] * 2
 
 
 def test_match_route(client):

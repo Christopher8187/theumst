@@ -1,6 +1,7 @@
 """The game's graph reads for UMST's agents (0.0.19): an object with its load, a crystal's members,
 what an object uses and what uses it, closures over crystals across books, a section in book order,
-the objects around one, and the source's pages.
+the objects around one, and the source's pages. Since 0.0.20 the object with its load names the
+object's figures, as the game's whole-book read names each object's.
 
 Every read goes through a GraphSource. SqlGraph is the one theumst.com runs: each method is one
 query, and every query keeps to active objects of books the Web Demo shows, inside the SQL. The
@@ -24,6 +25,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Iterator, Mapping, Protocol, Sequence
 from urllib.parse import quote
 
+from . import book_read
 from .book_read import contents_order
 
 # --- limits -------------------------------------------------------------------------------
@@ -131,6 +133,10 @@ class GraphSource(Protocol):
     def match(self, source_keys: Sequence[str]) -> list[dict[str, Any]]:
         """{source_key, knowledge_id, grimoire_id} of the active objects of visible books with these keys."""
 
+    def figures(self, knowledge_id: int) -> list[dict[str, Any]]:
+        """The object's figures that the game's figure batches serve, {source_image_id,
+        semantic_context_name, storage_key, url, metadata, updated_at}, in book_image_id order."""
+
 
 # --- SQL ----------------------------------------------------------------------------------
 
@@ -192,6 +198,27 @@ OBJECT_KEYS = (
     "knowledge_id", "source_key", "grimoire_id", "book_title", "section_id", "label", "name", "statement",
     "type", "crystal_id", "crystal_size",
 )
+
+# One object's figures (0.0.20): book_read._FIGURES' links and columns for this object alone, so the
+# object route names what the game's whole-book read names for it (a figure link, or the one an upload
+# before migration 012 kept in book_image.knowledge_id; active images only), less what the game's
+# figure batches would answer `missing` (book_read._FIGURE_KEYS: an image with no storage key, or one
+# stored under a hidden book). The object is active and in a shown book, as in every read here. Both
+# link indexes start at the object, so the cost does not grow with the number of books.
+_OBJECT_FIGURES = f"""
+SELECT bi.source_image_id, bi.semantic_context_name, bi.storage_key, bi.url, bi.metadata, bi.updated_at
+FROM knowledge k
+{_VISIBLE}
+JOIN (
+    SELECT b.book_image_id FROM book_image b WHERE b.knowledge_id = %s
+    UNION
+    SELECT l.book_image_id FROM book_image_knowledge l WHERE l.link_type = 'figure' AND l.knowledge_id = %s
+) link ON true
+JOIN book_image bi ON bi.book_image_id = link.book_image_id
+JOIN grimoire ig ON ig.grimoire_id = bi.grimoire_id AND ig.source_metadata->>'demo' = 'true'
+WHERE k.knowledge_id = %s AND k.is_active AND bi.is_active AND bi.storage_key <> ''
+ORDER BY bi.book_image_id
+"""
 
 
 class SqlGraph:
@@ -383,6 +410,9 @@ class SqlGraph:
             [list(dict.fromkeys(source_keys))],
         )
 
+    def figures(self, knowledge_id):
+        return self._all(_OBJECT_FIGURES, [knowledge_id, knowledge_id, knowledge_id])
+
 
 # --- the answers --------------------------------------------------------------------------
 
@@ -555,7 +585,9 @@ def load(source: GraphSource, obj: Mapping[str, Any], *, max_chars: int | None =
     """The object in full, its support component in full, and what the component uses (history A4).
 
     Without max_chars and page the component stops at COMPONENT_MEMBERS, as in 0.0.19. With either (0.0.20) it is
-    the whole component, up to COMPONENT_WALK_MOST, and the answer comes in pages (see _load_pages)."""
+    the whole component, up to COMPONENT_WALK_MOST, and the answer comes in pages (see _load_pages).
+    Since 0.0.20 the object also names its figures, each as the game's whole-book read gives it
+    (book_read.figure), so the game can fetch them through its figure batches without the book."""
     if max_chars is not None or page is not None:
         return _load_pages(source, obj, max_chars=max_chars, page=page or 1)
     book = int(obj["grimoire_id"])
@@ -581,7 +613,8 @@ def load(source: GraphSource, obj: Mapping[str, Any], *, max_chars: int | None =
     head = full[start]
     answer_object = {**brief(head), "working": head.get("working") or "",
                      "working_summary": head.get("working_summary") or "",
-                     "position": places.get(start), "book_count": total}
+                     "position": places.get(start), "book_count": total,
+                     "figures": [book_read.figure(row) for row in source.figures(start)]}
 
     component = []
     for item in joined:

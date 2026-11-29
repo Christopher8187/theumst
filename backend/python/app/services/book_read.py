@@ -365,6 +365,20 @@ def _image(row: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def figure(row: Mapping[str, Any]) -> dict[str, Any]:
+    """One figure as the game is given it, {image, url, caption, page, updated_at}, from a row of
+    _FIGURES' columns: each object's in the game's whole-book read, and since 0.0.20 the object's in
+    the graph's object route (game_graph.load), so the two always agree."""
+    image = _image(row)
+    return {
+        "image": str(row["source_image_id"]),
+        "url": image["url"],
+        "caption": row["semantic_context_name"],
+        "page": image["page"],
+        "updated_at": image["updated_at"],
+    }
+
+
 def build_game(cur, grimoire_id: int) -> BuiltBookRead:
     """The game's answer: the Web Demo's with each object's texts, figures and page scans.
 
@@ -384,14 +398,7 @@ def build_game(cur, grimoire_id: int) -> BuiltBookRead:
     cur.execute(_FIGURES, (grimoire_id, grimoire_id))
     figures: dict[int, list[dict[str, Any]]] = defaultdict(list)
     for row in cur.fetchall():
-        image = _image(row)
-        figures[int(row["knowledge_id"])].append({
-            "image": str(row["source_image_id"]),
-            "url": image["url"],
-            "caption": row["semantic_context_name"],
-            "page": image["page"],
-            "updated_at": image["updated_at"],
-        })
+        figures[int(row["knowledge_id"])].append(figure(row))
 
     cur.execute(_PAGES, (grimoire_id,))
     pages: dict[int, list[str]] = defaultdict(list)
