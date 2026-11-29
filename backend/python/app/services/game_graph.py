@@ -550,11 +550,20 @@ def _page(entries: Iterable[tuple[dict[str, Any], int]], number: int, *, room: i
     return _Page([], index + 1, index + 1)
 
 
+def _frame_chars(frame: Mapping[str, Any]) -> int:
+    """The frame's characters with its page number at its widest, PAGE_MOST. Every page lays out the pages before
+    it, so all must be laid out in one room: page 10's number is a character wider than page 9's, and counted as
+    it is, page 10 laid out page 9 a character tighter and gave again what page 9 gave (the independent read's
+    finding 4)."""
+    return chars({**frame, "page": PAGE_MOST} if "page" in frame else frame)
+
+
 def _room(frame: Mapping[str, Any], max_chars: int) -> int:
-    """What is left of max_chars for the items once the answer's frame is written."""
-    room = max_chars - chars(frame)
+    """What is left of max_chars for the items once the answer's frame is written, its page number at its widest."""
+    size = _frame_chars(frame)
+    room = max_chars - size
     if room < 64:
-        raise TooSmall(chars(frame) + 64)
+        raise TooSmall(size + 64)
     return room
 
 
@@ -731,7 +740,7 @@ def _load_pages(source: GraphSource, obj: Mapping[str, Any], *, max_chars: int |
             room = _room({**frame, "object": later_head}, max_chars)
         else:
             room = _room(frame, max_chars)
-            first_room = max(0, max_chars - chars({**frame, "object": first_head, "page": 1}))
+            first_room = max(0, max_chars - _frame_chars({**frame, "object": first_head}))
         found = _page(_fitted(items(), room, max_chars), page, room=room, first_room=first_room)
     on_page = found.items
     return {

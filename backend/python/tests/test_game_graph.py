@@ -1152,3 +1152,19 @@ def test_the_objects_pages_give_every_item_once_when_its_proof_is_long():
             assert door_size(answer) <= max_chars
         assert given == expected, (max_chars, [item for item in expected if item not in given])
         assert len(pages) > 1 and pages[0]["object"]["working"].startswith("Let $x")
+
+
+def test_a_page_number_with_one_more_digit_moves_no_item():
+    # Every frame holds "page": n, and page 10's is one character wider than page 9's. Laid out in its own room,
+    # page 10 put pages 1 to 9 one character tighter, and where page 9 had filled its room it started inside page
+    # 9. The reader's digit_edge.py found 34 caps of 2,000 that gave members twice; these are eight of them.
+    g = graph()
+    for n in range(300):
+        g.obj(3000 + n, R, 111, "exercise", 9700, name=f"Exercise {n}", label=f"Exercise {n}",
+              statement="Show that it is compact " * (1 + n % 5), order=1000 + n)
+    expected = [3000 + n for n in range(300)]
+    for max_chars in (2028, 2127, 2143, 2235, 2287, 2408, 2426, 2450):
+        pages = all_pages(lambda page: game_graph.crystal(g, 9700, max_chars=max_chars, page=page))
+        assert len(pages) > 10 and all(door_size(answer) <= max_chars for answer in pages)
+        assert [m["knowledge_id"] for answer in pages for m in answer["members"]] == expected, max_chars
+        assert game_graph.crystal(g, 9700, max_chars=max_chars, page=len(pages) + 1)["members"] == []
