@@ -34,12 +34,39 @@ router = APIRouter(
 KnowledgeId = Annotated[int | None, Query(ge=1, le=2_147_483_647)]
 SourceKey = Annotated[str | None, Query(min_length=1, max_length=SOURCE_KEY_MAX_CHARACTERS)]
 BookId = Annotated[int | None, Query(ge=1, le=2_147_483_647)]
-# 0.0.20: an answer's size as the door hands it on, and which page of a long answer.
-MaxChars = Annotated[int | None, Query(ge=game_graph.CHARS_LEAST, le=game_graph.CHARS_MOST)]
-Page = Annotated[int | None, Query(ge=1, le=game_graph.PAGE_MOST)]
+# 0.0.20: an answer's size as the door hands it on, and which page of a long answer. They act only with
+# paged=true. Without it they are ignored whole, whatever they hold, as 0.0.19 ignores parameters it does not know:
+# a door built before 0.0.20 already sends them, and must keep 0.0.19's answers (the independent read of 29
+# November). So they are read as text and checked only when paged is on (_sized).
+Paged = Annotated[bool, Query()]
+MaxChars = Annotated[str | None, Query()]
+Page = Annotated[str | None, Query()]
 # 0.0.20: ids sent as repeated parameters (objects=1&objects=2), as one list with commas (objects=1,2), or both.
 IdList = Annotated[list[str] | None, Query(max_length=game_graph.STARTS_MOST)]
 _INT_MAX = 2_147_483_647
+
+
+def _whole(text: str, least: int, most: int) -> int | None:
+    """text as a whole number from least to most, or None. Only ASCII digits, at most ten of them: str.isdigit()
+    also takes "²" and other digits int() refuses, and a long run of digits int() refuses too."""
+    if not (text.isascii() and text.isdigit() and len(text) <= 10):
+        return None
+    number = int(text)
+    return number if least <= number <= most else None
+
+
+def _sized(paged: bool, max_chars: str | None, page: str | None) -> tuple[int | None, int | None]:
+    """max_chars and page as the reads take them: (None, None) without paged, else each checked, 422 naming it."""
+    if not paged:
+        return None, None
+    out: list[int | None] = []
+    for name, text, least, most in (("max_chars", max_chars, game_graph.CHARS_LEAST, game_graph.CHARS_MOST),
+                                    ("page", page, 1, game_graph.PAGE_MOST)):
+        number = None if text is None else _whole(text, least, most)
+        if text is not None and number is None:
+            raise _invalid(f"{name} is a whole number from {least} to {most}", f"query.{name}")
+        out.append(number)
+    return out[0], out[1]
 
 
 def _ids(values: list[str] | None, field: str, most: int) -> list[int] | None:
@@ -101,10 +128,11 @@ def _answer(read, *args, **kwargs) -> dict[str, Any]:
 
 @router.get("/object")
 def get_object(request: Request, knowledge_id: KnowledgeId = None, source_key: SourceKey = None,
-               grimoire_id: BookId = None, max_chars: MaxChars = None, page: Page = None):
+               grimoire_id: BookId = None, max_chars: MaxChars = None, page: Page = None, paged: Paged = False):
     """One object in full with its support component in full and what the component uses (history A4).
-    With max_chars or page (0.0.20) the whole component, a page at a time. Since 0.0.20 the object names
-    its figures, whose urls POST /api/game/grimoires/{id}/figures sends; in pages, on page 1 only."""
+    With paged=true and max_chars or page (0.0.20) the whole component, a page at a time. Since 0.0.20 the
+    object names its figures, whose urls POST /api/game/grimoires/{id}/figures sends; in pages, on page 1 only."""
+    max_chars, page = _sized(paged, max_chars, page)
     _named(knowledge_id, source_key)
     _reader(request)
     with transaction() as (_, cur):
@@ -116,8 +144,9 @@ def get_object(request: Request, knowledge_id: KnowledgeId = None, source_key: S
 @router.get("/crystal")
 def get_crystal(request: Request, crystal_id: KnowledgeId = None, knowledge_id: KnowledgeId = None,
                 source_key: SourceKey = None, grimoire_id: BookId = None, reader_grimoire_id: BookId = None,
-                max_chars: MaxChars = None, page: Page = None):
+                max_chars: MaxChars = None, page: Page = None, paged: Paged = False):
     """A crystal's members in every visible book, by the crystal's id or one of its members."""
+    max_chars, page = _sized(paged, max_chars, page)
     if crystal_id is not None and (knowledge_id is not None or source_key is not None):
         raise _invalid("Send crystal_id, or one of knowledge_id and source_key", "crystal_id")
     if crystal_id is None:
@@ -131,7 +160,8 @@ def get_crystal(request: Request, crystal_id: KnowledgeId = None, knowledge_id: 
                        max_chars=max_chars, page=page)
 
 
-def _arrows(request: Request, direction: str, knowledge_id, source_key, grimoire_id, max_chars, page):
+def _arrows(request: Request, direction: str, knowledge_id, source_key, grimoire_id, max_chars, page, paged):
+    max_chars, page = _sized(paged, max_chars, page)
     _named(knowledge_id, source_key)
     _reader(request)
     with transaction() as (_, cur):
@@ -142,16 +172,16 @@ def _arrows(request: Request, direction: str, knowledge_id, source_key, grimoire
 
 @router.get("/uses")
 def get_uses(request: Request, knowledge_id: KnowledgeId = None, source_key: SourceKey = None,
-             grimoire_id: BookId = None, max_chars: MaxChars = None, page: Page = None):
+             grimoire_id: BookId = None, max_chars: MaxChars = None, page: Page = None, paged: Paged = False):
     """What the object uses directly, in book order."""
-    return _arrows(request, "uses", knowledge_id, source_key, grimoire_id, max_chars, page)
+    return _arrows(request, "uses", knowledge_id, source_key, grimoire_id, max_chars, page, paged)
 
 
 @router.get("/used-by")
 def get_used_by(request: Request, knowledge_id: KnowledgeId = None, source_key: SourceKey = None,
-                grimoire_id: BookId = None, max_chars: MaxChars = None, page: Page = None):
+                grimoire_id: BookId = None, max_chars: MaxChars = None, page: Page = None, paged: Paged = False):
     """What uses the object directly, in book order."""
-    return _arrows(request, "used_by", knowledge_id, source_key, grimoire_id, max_chars, page)
+    return _arrows(request, "used_by", knowledge_id, source_key, grimoire_id, max_chars, page, paged)
 
 
 @router.get("/closure")
@@ -167,10 +197,12 @@ def get_closure(
     page: Page = None,
     objects: IdList = None,
     leave_out: Annotated[list[str] | None, Query(max_length=game_graph.LEAVE_OUT_MOST)] = None,
+    paged: Paged = False,
 ):
     """The closure over crystals, down or up, across books, nearest first inside a budget of words. With
     objects (0.0.20), one walk from several objects; with leave_out, crystals of cancelled branches are not
-    entered."""
+    entered. max_chars and page act with paged=true only."""
+    max_chars, page = _sized(paged, max_chars, page)
     starts = _ids(objects, "objects", game_graph.STARTS_MOST)
     cancelled = _ids(leave_out, "leave_out", game_graph.LEAVE_OUT_MOST) or []
     if starts is not None:

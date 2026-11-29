@@ -777,7 +777,7 @@ def test_an_object_too_big_alone_is_cut_and_says_so():
 
 def test_routes_take_max_chars_and_page(client):
     client.graph.__dict__.update(wide().__dict__)
-    path = "/api/game/graph/closure?knowledge_id=10&direction=up&words=5000"
+    path = "/api/game/graph/closure?knowledge_id=10&direction=up&words=5000&paged=true"
     whole = client.get(path, headers=HEADERS).json()
     assert door_size(whole) > 70000 and "page" not in whole
     capped = client.get(path + "&max_chars=30000", headers=HEADERS)
@@ -786,7 +786,7 @@ def test_routes_take_max_chars_and_page(client):
     assert second["page"] == 2 and door_size(second) <= 30000
     assert not {c["crystal_id"] for c in second["crystals"]} & {c["crystal_id"] for c in capped.json()["crystals"]}
     for route in ("crystal?crystal_id=9011", "uses?knowledge_id=13", "used-by?knowledge_id=10"):
-        answer = client.get(f"/api/game/graph/{route}&max_chars=3000&page=1", headers=HEADERS)
+        answer = client.get(f"/api/game/graph/{route}&max_chars=3000&page=1&paged=true", headers=HEADERS)
         assert answer.status_code == 200 and door_size(answer.json()) <= 3000 and answer.json()["page"] == 1
     small = client.get(path + "&max_chars=1999", headers=HEADERS)
     assert small.status_code == 422 and small.json()["errors"][0]["field"].endswith("max_chars")
@@ -850,7 +850,7 @@ def test_the_closure_route_takes_objects_and_leave_out(client):
     assert bad.status_code == 422 and bad.json()["errors"][0]["field"] == "objects"
     many = client.get(base + "&objects=" + ",".join(str(n) for n in range(1, 102)), headers=HEADERS)
     assert many.status_code == 422
-    capped = client.get(base + "&objects=13,52&max_chars=2500", headers=HEADERS)
+    capped = client.get(base + "&objects=13,52&max_chars=2500&paged=true", headers=HEADERS)
     assert capped.status_code == 200 and door_size(capped.json()) <= 2500
 
 
@@ -910,10 +910,10 @@ def test_the_object_route_takes_max_chars_and_page(client):
     client.graph.__dict__.update(supported(40).__dict__)
     old = client.get("/api/game/graph/object?knowledge_id=13", headers=HEADERS).json()
     assert len(old["component"]) == 23 and "component_size" not in old
-    first = client.get("/api/game/graph/object?knowledge_id=13&max_chars=40000", headers=HEADERS)
+    first = client.get("/api/game/graph/object?knowledge_id=13&max_chars=40000&paged=true", headers=HEADERS)
     assert first.status_code == 200 and first.json()["component_size"] == 43
     assert door_size(first.json()) <= 40000
-    whole = client.get("/api/game/graph/object?knowledge_id=13&page=1", headers=HEADERS).json()
+    whole = client.get("/api/game/graph/object?knowledge_id=13&page=1&paged=true", headers=HEADERS).json()
     assert len(whole["component"]) == 43 and whole["more"] is False
 
 
@@ -1054,9 +1054,59 @@ def test_the_objects_figures_are_read_alone_however_many_books_have_pictures():
 
 def test_the_object_route_gives_the_figures_on_its_first_page(client):
     client.graph.__dict__.update(figured(supported(40)).__dict__)
-    first = client.get("/api/game/graph/object?knowledge_id=13&max_chars=6000", headers=HEADERS).json()
+    first = client.get("/api/game/graph/object?knowledge_id=13&max_chars=6000&paged=true", headers=HEADERS).json()
     assert [figure["image"] for figure in first["object"]["figures"]] == ["fig-2", "fig-9"]
     assert first["more"] is True and door_size(first) <= 6000
-    second = client.get("/api/game/graph/object?knowledge_id=13&max_chars=6000&page=2", headers=HEADERS).json()
+    second = client.get("/api/game/graph/object?knowledge_id=13&max_chars=6000&page=2&paged=true",
+                        headers=HEADERS).json()
     assert second["page"] == 2 and "figures" not in second["object"]
     assert client.keys == [("graph", "demo", 1)] * 2
+
+
+# --- 0.0.20: max_chars and page act only with paged=true (the independent read, 29 November) ------
+
+# The six sized routes, each as a door built before 0.0.20 asks it; such a door already sends max_chars and page.
+SIZED = [
+    "/api/game/graph/object?knowledge_id=13",
+    "/api/game/graph/crystal?crystal_id=9011&reader_grimoire_id=18",
+    "/api/game/graph/uses?knowledge_id=13",
+    "/api/game/graph/used-by?knowledge_id=10",
+    "/api/game/graph/closure?knowledge_id=10&direction=up&words=5000",
+    "/api/game/graph/closure?knowledge_id=52&reader_grimoire_id=18&direction=down",
+]
+
+
+@pytest.mark.parametrize("path", SIZED)
+def test_without_paged_max_chars_and_page_are_ignored_whole_as_0_0_19_ignores_them(client, path):
+    # 0.0.19 knows neither parameter, so it gives its whole answer whatever they hold. Without paged=true 0.0.20
+    # answers the same to the character: its answer without the parameters, which is 0.0.19's plus `figures`.
+    client.graph.__dict__.update(wide(users=650, members=700).__dict__)
+    plain = client.get(path, headers=HEADERS)
+    assert plain.status_code == 200 and "page" not in plain.json() and "more" not in plain.json()
+    for extra in ("&max_chars=32000&page=1", "&max_chars=3000&page=2", "&page=7", "&max_chars=2000",
+                  "&max_chars=1&page=0", "&max_chars=999999&page=100001", "&max_chars=x&page=-3",
+                  "&paged=false&max_chars=3000&page=2"):
+        response = client.get(path + extra, headers=HEADERS)
+        assert response.status_code == 200, (extra, response.text)
+        assert response.text == plain.text, extra
+
+
+def test_with_paged_max_chars_and_page_act_and_are_checked(client):
+    client.graph.__dict__.update(wide().__dict__)
+    path = "/api/game/graph/closure?knowledge_id=10&direction=up&words=5000&paged=true"
+    first = client.get(path + "&max_chars=30000", headers=HEADERS)
+    assert first.status_code == 200 and first.json()["page"] == 1 and first.json()["more"] is True
+    assert door_size(first.json()) <= 30000
+    second = client.get(path + "&max_chars=30000&page=2", headers=HEADERS).json()
+    assert second["page"] == 2 and not {c["crystal_id"] for c in second["crystals"]} & {
+        c["crystal_id"] for c in first.json()["crystals"]}
+    for bad, field in (("&max_chars=1999", "max_chars"), ("&max_chars=200001", "max_chars"),
+                       ("&max_chars=x", "max_chars"), ("&max_chars=%C2%B2", "max_chars"), ("&page=0", "page"),
+                       ("&page=100001", "page"), ("&page=", "page")):
+        response = client.get(path + bad, headers=HEADERS)
+        assert response.status_code == 422, bad
+        assert response.json()["code"] == "invalid_request" and response.json()["errors"][0]["field"] == f"query.{field}"
+    for value in ("1", "yes", "on"):  # FastAPI's spellings of true
+        assert client.get(path.replace("paged=true", f"paged={value}") + "&page=2", headers=HEADERS).json()["page"] == 2
+    unclear = client.get(path.replace("paged=true", "paged=maybe"), headers=HEADERS)
+    assert unclear.status_code == 422 and unclear.json()["errors"][0]["field"] == "query.paged"
