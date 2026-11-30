@@ -7,9 +7,10 @@ Each book has two rows: book_read, the Web Demo's (0.0.15), and book_game_read, 
 
 Without --book it covers every grimoire in id order, hidden books included. Each book gets its
 own transaction and advisory lock, and each row its own savepoint, so one failure leaves the
-others written, and running it again changes nothing. It prints a line per row with the
-seconds that row took. --check writes nothing and reports each row as current, stale or
-missing. Exit 0 when all is well, 1 when a row failed, 2 when --check found a stale or missing
+others written, and running it again changes nothing. Before the rows it stores the book's
+put-after placement for the agents' graph reads (services/put_after.py), which writes nothing
+for a book without one. It prints a line per row with the seconds that row took. --check
+writes nothing and reports each row as current, stale or missing. Exit 0 when all is well, 1 when a row failed, 2 when --check found a stale or missing
 row.
 """
 from __future__ import annotations
@@ -20,7 +21,7 @@ import time
 from typing import Sequence
 
 from app.database import transaction
-from app.services import book_read
+from app.services import book_read, put_after
 
 # One result per row: (row, result, seconds).
 Rows = list[tuple[str, book_read.BookReadResult, float]]
@@ -68,6 +69,8 @@ def _one(grimoire_id: int, check: bool) -> Rows:
                 cur.execute("SET TRANSACTION READ ONLY")
             else:
                 book_read.lock(cur, grimoire_id)
+                # The placement the agents' graph reads sort by, from the same facts as the rows below.
+                put_after.refresh(cur, grimoire_id)
             for read in book_read.READS:
                 started = time.perf_counter()
                 result = (book_read.check if check else book_read.refresh)(cur, grimoire_id, read)

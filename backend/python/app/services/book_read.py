@@ -5,7 +5,9 @@ its active objects in reader order, the book's authored relations between them a
 crystals they share; statements and workings stay on the per-object route.
 ``book_game_read`` (0.0.16) is UMST's: the same answer with each object's statement,
 working, working summary, figures and page scans added, so the game downloads a book
-once per version and never fetches per object.
+once per version and never fetches per object. Only the game's lists a book's objects in
+put-after placement (services/put_after.py) when the book holds one; the Web Demo's keeps the
+printed order.
 
 Ingestion builds both inside the transaction that changes a book's facts, and builds the
 game's again once the book's images are active (``book_ingestion._finalize_images``).
@@ -25,6 +27,7 @@ from datetime import datetime, timezone
 from typing import Any, Mapping, Sequence
 from urllib.parse import quote
 
+from . import put_after
 from .graph_sidecar import build_contents_tree
 
 FORMAT = 1
@@ -98,10 +101,11 @@ WHERE s.grimoire_id = %s AND k.is_active
 # Since 0.0.17 the texts carry each object's source label: the label its source prints for it, as
 # Kaicenat read it ("Theorem 2.4.1", "Example 2", "Proposition"), which the game shows beside the
 # name so that a reference such as "by Theorem 2.4.1" can be followed. The Web Demo's answer keeps
-# "label", the name or else that label, as before.
-_TEXTS = """
+# "label", the name or else that label, as before. Put-after placement (30 November 2026) reads each
+# object's stored put_after here too, the source key of the object an exercise is read after.
+_TEXTS = f"""
 SELECT k.knowledge_id AS id, lk.statement, lk.working, lk.working_summary,
-       NULLIF(btrim(lk.label), '') AS source_label
+       NULLIF(btrim(lk.label), '') AS source_label, {put_after.POINTER_SQL} AS put_after
 FROM knowledge k
 JOIN section s ON s.section_id = k.section_id
 JOIN language_knowledge lk ON lk.knowledge_id = k.knowledge_id AND lk.language_id = 1
@@ -379,6 +383,22 @@ def figure(row: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _place(answer: dict[str, Any], pointers: Mapping[int, Any]) -> None:
+    """Put the answer's objects in placed order, in place, when the book holds a kept pointer: each exercise
+    whose pointer is kept gains `put_after`, and each shared crystal lists its members in that order. Without
+    a kept pointer the answer is left exactly as it was."""
+    placed = put_after.placement(put_after.resolve(answer["objects"], pointers))
+    if not placed.kept:
+        return
+    by_id = {int(item["id"]): item for item in answer["objects"]}
+    rank = {knowledge_id: place for place, (knowledge_id, _) in enumerate(placed.order)}
+    answer["objects"] = [by_id[knowledge_id] for knowledge_id, _ in placed.order]
+    for knowledge_id, named in placed.kept.items():
+        by_id[knowledge_id]["put_after"] = int(named)
+    for crystal in answer["crystals"]:
+        crystal["members"].sort(key=rank.__getitem__)
+
+
 def build_game(cur, grimoire_id: int) -> BuiltBookRead:
     """The game's answer: the Web Demo's with each object's texts, figures and page scans.
 
@@ -389,11 +409,18 @@ def build_game(cur, grimoire_id: int) -> BuiltBookRead:
     updated_at}}. counts gains figures (links in all) and
     pages (scans in all). An image's updated_at changes on every upload, so a new upload
     always gives a new version, which is how the game learns an image's bytes changed.
+
+    Put-after placement (30 November 2026): when the book holds a kept pointer (put_after.placement),
+    the objects come in placed order, each exercise whose pointer is kept carries `put_after`, the id
+    of the object it names, and a shared crystal's members follow that order. section_id stays the
+    printed section; the game works the placement out again from put_after and the order. A book
+    without a kept pointer gives exactly the answer it gave before, so its version does not change.
     """
     answer = _answer(cur, grimoire_id)
 
     cur.execute(_TEXTS, (grimoire_id,))
     texts = {int(row["id"]): row for row in cur.fetchall()}
+    _place(answer, {int(item["id"]): texts[int(item["id"])].get("put_after") for item in answer["objects"]})
 
     cur.execute(_FIGURES, (grimoire_id, grimoire_id))
     figures: dict[int, list[dict[str, Any]]] = defaultdict(list)

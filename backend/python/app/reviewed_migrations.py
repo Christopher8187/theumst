@@ -184,6 +184,14 @@ REVIEWED_MIGRATIONS = (
             Marker("relation", "public.grimoire_hidden_idx"),
         ),
     ),
+    ReviewedMigration(
+        key="put_after_placement_v1", filename="019_put_after_placement.sql",
+        sha256="8e941ffa4bbfb68224387a9917bfed5d01cb4814a208f2d5ae187ad520ec9897",
+        exclusive_markers=(
+            Marker("column", "public.knowledge.placed_order"),
+            Marker("column", "public.knowledge.placed_section_id"),
+        ),
+    ),
 )
 
 

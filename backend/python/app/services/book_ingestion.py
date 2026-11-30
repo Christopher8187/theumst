@@ -16,7 +16,7 @@ from fastapi import HTTPException, UploadFile
 from psycopg2.extras import execute_values
 
 from ..database import transaction
-from . import book_read, storage, word_index_fill
+from . import book_read, put_after, storage, word_index_fill
 from .graph_sidecar import (
     GRAPH_SIDECAR_FORMAT,
     GraphSidecarValidationError,
@@ -1102,6 +1102,11 @@ async def ingest_book_archive(upload: UploadFile) -> dict[str, Any]:
     try:
         manifest = bundle.manifest
         _validate_manifest(manifest)
+        # The sender's put_after guarantees, before anything is stored: a broken one refuses the whole upload.
+        try:
+            put_after.check_upload(manifest["objects"])
+        except put_after.Refused as exc:
+            raise HTTPException(status_code=422, detail=exc.detail()) from exc
         graph = _graph_sidecar(bundle)
         graph_receipt = None
         graph_capability = "unchanged"
@@ -1127,6 +1132,9 @@ async def ingest_book_archive(upload: UploadFile) -> dict[str, Any]:
                     batch_size=DATABASE_BATCH_SIZE,
                 )
                 graph_capability = graph_receipt.capability
+            # The placement the agents' graph reads sort by, from the objects just stored: filled when the book
+            # holds a put_after, cleared when a re-upload no longer does.
+            put_after_count = put_after.refresh(cur, grimoire_id, batch_size=DATABASE_BATCH_SIZE)
             # The whole-book reads commit with the facts they describe; a failed build leaves no row.
             book_read_result = book_read.refresh_all(cur, grimoire_id)[book_read.WEB]
             stale_points = _stale_embedding_points(cur, grimoire_id)
@@ -1200,6 +1208,7 @@ async def ingest_book_archive(upload: UploadFile) -> dict[str, Any]:
         "image_count": len(stored_images),
         "image_link_count": link_counts["figure"],
         "page_link_count": link_counts["page"],
+        "put_after_count": put_after_count,
         "knowledge_graph": graph_receipt.as_dict() if graph_receipt is not None else {
             "capability": graph_capability,
             "receipt_id": None,

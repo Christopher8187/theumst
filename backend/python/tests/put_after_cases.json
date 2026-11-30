@@ -1,0 +1,88 @@
+{
+  "about": "Shared cases for put_after placement, 30 November 2026. The site (Theumst) and the game (UMST) each keep an identical copy of this file and run every case. objects: a book's objects in printed order, with the fields of the game's whole-book read that the rule reads. put_after is the id of the object named, or null. placed: the order the reader meets them in, each as [id, section_id]. The rule is in COMMON.md beside this file.",
+  "cases": [
+    {
+      "name": "no exercise is placed: nothing moves",
+      "objects": [
+        {"id": 1, "type": "theorem", "section_id": 10, "put_after": null},
+        {"id": 2, "type": "exercise", "section_id": 10, "put_after": null},
+        {"id": 3, "type": "definition", "section_id": 20, "put_after": null}
+      ],
+      "placed": [[1, 10], [2, 10], [3, 20]]
+    },
+    {
+      "name": "an exercise printed at the end of the chapter follows its theorem and takes its section",
+      "objects": [
+        {"id": 1, "type": "theorem", "section_id": 10, "put_after": null},
+        {"id": 2, "type": "definition", "section_id": 10, "put_after": null},
+        {"id": 3, "type": "theorem", "section_id": 20, "put_after": null},
+        {"id": 4, "type": "exercise", "section_id": 30, "put_after": 1}
+      ],
+      "placed": [[1, 10], [4, 10], [2, 10], [3, 20]]
+    },
+    {
+      "name": "two exercises name one object: they follow it in their printed order",
+      "objects": [
+        {"id": 1, "type": "theorem", "section_id": 10, "put_after": null},
+        {"id": 2, "type": "definition", "section_id": 10, "put_after": null},
+        {"id": 3, "type": "exercise", "section_id": 30, "put_after": 1},
+        {"id": 4, "type": "exercise", "section_id": 30, "put_after": 1},
+        {"id": 5, "type": "exercise", "section_id": 30, "put_after": null}
+      ],
+      "placed": [[1, 10], [3, 10], [4, 10], [2, 10], [5, 30]]
+    },
+    {
+      "name": "a chain: the exercise named is placed first, and its own follower comes straight after it",
+      "objects": [
+        {"id": 1, "type": "theorem", "section_id": 10, "put_after": null},
+        {"id": 2, "type": "definition", "section_id": 20, "put_after": null},
+        {"id": 3, "type": "exercise", "section_id": 30, "put_after": 1},
+        {"id": 4, "type": "exercise", "section_id": 30, "put_after": 3},
+        {"id": 5, "type": "exercise", "section_id": 30, "put_after": 1}
+      ],
+      "placed": [[1, 10], [3, 10], [4, 10], [5, 10], [2, 20]]
+    },
+    {
+      "name": "a chain printed the other way round",
+      "objects": [
+        {"id": 1, "type": "theorem", "section_id": 10, "put_after": null},
+        {"id": 2, "type": "definition", "section_id": 20, "put_after": null},
+        {"id": 3, "type": "exercise", "section_id": 30, "put_after": 4},
+        {"id": 4, "type": "exercise", "section_id": 30, "put_after": 1},
+        {"id": 5, "type": "exercise", "section_id": 30, "put_after": 1}
+      ],
+      "placed": [[1, 10], [4, 10], [3, 10], [5, 10], [2, 20]]
+    },
+    {
+      "name": "the object named is printed later than the exercise",
+      "objects": [
+        {"id": 1, "type": "exercise", "section_id": 10, "put_after": 3},
+        {"id": 2, "type": "definition", "section_id": 10, "put_after": null},
+        {"id": 3, "type": "theorem", "section_id": 20, "put_after": null}
+      ],
+      "placed": [[2, 10], [3, 20], [1, 20]]
+    },
+    {
+      "name": "an exercise names an exercise that stays where it is printed",
+      "objects": [
+        {"id": 1, "type": "theorem", "section_id": 10, "put_after": null},
+        {"id": 2, "type": "exercise", "section_id": 20, "put_after": null},
+        {"id": 3, "type": "definition", "section_id": 20, "put_after": null},
+        {"id": 4, "type": "exercise", "section_id": 30, "put_after": 2}
+      ],
+      "placed": [[1, 10], [2, 20], [4, 20], [3, 20]]
+    },
+    {
+      "name": "broken pointers on a read are left out, one by one: not an exercise, a missing object, itself, a circle; an exercise that names a member of a circle is still placed",
+      "objects": [
+        {"id": 1, "type": "theorem", "section_id": 10, "put_after": 2},
+        {"id": 2, "type": "exercise", "section_id": 10, "put_after": 99},
+        {"id": 3, "type": "exercise", "section_id": 20, "put_after": 3},
+        {"id": 4, "type": "exercise", "section_id": 20, "put_after": 5},
+        {"id": 5, "type": "exercise", "section_id": 20, "put_after": 4},
+        {"id": 6, "type": "exercise", "section_id": 30, "put_after": 4}
+      ],
+      "placed": [[1, 10], [2, 10], [3, 20], [4, 20], [6, 20], [5, 20]]
+    }
+  ]
+}

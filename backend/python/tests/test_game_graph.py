@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient
 
 from app.routers import game
 from app.routers import game_graph as graph_router
-from app.services import game_graph
+from app.services import book_read, game_graph, put_after
 from app.services.game_graph import SqlGraph
 
 R, M, HIDDEN = 18, 25, 40
@@ -54,7 +54,26 @@ class FakeGraph:
             "crystal_id": crystal, "name": name, "label": label, "statement": statement, "working": working,
             "working_summary": "", "order": knowledge_id if order is None else order,
             "source_key": key or f"k{knowledge_id}", "default": default, "active": active,
+            # knowledge.placed_order and placed_section_id (migration 019), as put_after.refresh stores them
+            "placed_order": None, "placed_section": None,
         }
+
+    def place(self, grimoire_id, placement):
+        """Store a book's put-after placement as put_after.refresh does: placement.order for every object."""
+        for place, (knowledge_id, section) in enumerate(placement.order, 1):
+            row = self.objects_by_id[knowledge_id]
+            row["placed_order"] = place
+            row["placed_section"] = section if knowledge_id in placement.kept else None
+
+    def _section_of(self, knowledge_id):
+        """The section the reader meets the object in: SqlGraph's COALESCE(placed_section_id, section_id)."""
+        row = self.objects_by_id[knowledge_id]
+        return row["section_id"] if row["placed_section"] is None else row["placed_section"]
+
+    def _place_key(self, knowledge_id):
+        """SqlGraph's _ORDER: placed_order NULLS LAST, then the printed order, then the id."""
+        row = self.objects_by_id[knowledge_id]
+        return (row["placed_order"] is None, row["placed_order"] or 0, row["order"], knowledge_id)
 
     def uses(self, user, *used):
         for item in used:
@@ -81,16 +100,17 @@ class FakeGraph:
         row = self.objects_by_id[knowledge_id]
         size = sum(1 for other in self.objects_by_id
                    if self._visible(other) and self.objects_by_id[other]["crystal_id"] == row["crystal_id"])
-        out = {key: row[key] for key in ("knowledge_id", "source_key", "grimoire_id", "section_id", "label", "name",
+        out = {key: row[key] for key in ("knowledge_id", "source_key", "grimoire_id", "label", "name",
                                          "statement", "type", "crystal_id")}
-        out.update(book_title=self.books[row["grimoire_id"]]["title"], crystal_size=size)
+        out.update(book_title=self.books[row["grimoire_id"]]["title"], crystal_size=size,
+                   section_id=self._section_of(knowledge_id))
         if working:
             out.update(working=row["working"], working_summary=row["working_summary"])
         return out
 
     def _book_order(self, grimoire_id):
         ids = [i for i, row in self.objects_by_id.items() if row["grimoire_id"] == grimoire_id and self._visible(i)]
-        return sorted(ids, key=lambda i: (self.objects_by_id[i]["order"], i))
+        return sorted(ids, key=self._place_key)
 
     def find(self, *, knowledge_id=None, source_key=None, grimoire_id=None):
         self.calls.append("find")
@@ -127,7 +147,7 @@ class FakeGraph:
 
     def section_objects(self, grimoire_id, section_id, limit):
         order = self._book_order(grimoire_id)
-        return [(i, n) for n, i in enumerate(order, 1) if self.objects_by_id[i]["section_id"] == section_id][:limit]
+        return [(i, n) for n, i in enumerate(order, 1) if self._section_of(i) == section_id][:limit]
 
     def sections(self, grimoire_id):
         return [dict(row) for row in self.sections_by_id.values() if row["grimoire_id"] == grimoire_id]
@@ -142,7 +162,7 @@ class FakeGraph:
     def _members_of(self, crystal_id, books=None):
         ids = [i for i, row in self.objects_by_id.items() if row["crystal_id"] == crystal_id and self._visible(i)
                and (books is None or row["grimoire_id"] in books)]
-        ids.sort(key=lambda i: (self.objects_by_id[i]["grimoire_id"], self.objects_by_id[i]["order"], i))
+        ids.sort(key=lambda i: (self.objects_by_id[i]["grimoire_id"], self._place_key(i)))
         return [{"crystal_id": crystal_id, "knowledge_id": i, "grimoire_id": self.objects_by_id[i]["grimoire_id"],
                  "type": self.objects_by_id[i]["type"], "default": self.objects_by_id[i]["default"]} for i in ids]
 
@@ -1251,3 +1271,144 @@ def test_odd_ids_in_objects_and_leave_out_answer_422_not_500(client):
         assert response.status_code == 422, query[:40]
         assert response.json()["code"] == "invalid_request" and response.json()["errors"][0]["field"] == field
     assert client.get(base + "&objects=0013,52", headers=HEADERS).status_code == 200  # ten digits or fewer
+
+
+# --- put-after placement (30 November 2026) ---------------------------------------------------------
+
+def place_book(g, pointers):
+    """Store book R's placement as put_after.refresh does, from its printed order: pointers {exercise: named}."""
+    rows = [{"id": i, "type": g.objects_by_id[i]["type"], "section_id": g.objects_by_id[i]["section_id"],
+             "put_after": pointers.get(i)} for i in g._book_order(R)]
+    g.place(R, put_after.placement(rows))
+
+
+def add_exercise(g):
+    """Two objects more in book 18: 32, an exercise printed last in the detached proofs' section (121, chapter
+    120) that supports and uses definition 10 (section 101, chapter 100); and 33, a remark of section 111
+    printed after 14, sharing crystal 9032 with 32."""
+    g.obj(32, R, 121, "exercise", 9032, name="Open sets exercise", statement="Show a topology", order=32)
+    g.obj(33, R, 111, "remark", 9032, name="On the exercise", statement="Exercises", order=14.5)
+    g.supports(32, 10)
+    g.uses(32, 10)
+
+
+def placed_graph(placed=True):
+    """graph() with add_exercise's objects; with placed, book 18 holds the placement that puts 32 after 10."""
+    g = graph()
+    add_exercise(g)
+    if placed:
+        place_book(g, {32: 10})
+    return g
+
+
+def test_a_placed_exercise_stands_after_its_object_in_its_section_for_every_position():
+    printed, placed = placed_graph(False), placed_graph()
+    assert printed._book_order(R)[:3] == [10, 11, 12] and printed._book_order(R)[-1] == 32
+    assert placed._book_order(R)[:3] == [10, 32, 11] and placed._book_order(R)[-1] == 31
+    assert game_graph.resolve(printed, knowledge_id=32)["section_id"] == 121
+    assert game_graph.resolve(placed, knowledge_id=32)["section_id"] == 101  # the reader meets it in 10's section
+    assert game_graph.resolve(placed, knowledge_id=31)["section_id"] == 121  # every other object as printed
+    assert placed.positions(R, [32, 11, 31]) == ({32: 2, 11: 3, 31: 24}, 24)
+
+
+def test_the_load_measures_away_and_far_in_placed_order_and_chapter():
+    p = placed_graph(False)
+    printed = game_graph.load(p, game_graph.resolve(p, knowledge_id=10))
+    [member] = printed["component"]
+    assert (member["knowledge_id"], member["why"], member["section_id"]) == (32, "supports", 121)
+    assert member["away"] == {"objects": 23, "direction": "later", "chapter": "3, Proofs"} and member["far"] is True
+    g = placed_graph()
+    placed = game_graph.load(g, game_graph.resolve(g, knowledge_id=10))
+    [member] = placed["component"]
+    assert member["section_id"] == 101
+    assert member["away"] == {"objects": 1, "direction": "later", "chapter": ""} and member["far"] is False
+    assert placed["object"]["position"] == 1 and placed["object"]["book_count"] == 24
+    own = game_graph.load(g, game_graph.resolve(g, knowledge_id=32))
+    assert (own["object"]["position"], own["object"]["section_id"]) == (2, 101)
+    paged = game_graph.load(g, game_graph.resolve(g, knowledge_id=32), page=1)
+    assert (paged["object"]["position"], paged["object"]["section_id"]) == (2, 101)
+
+
+def test_around_and_the_sections_follow_the_placement():
+    printed, g = placed_graph(False), placed_graph()
+    before = game_graph.around(printed, game_graph.resolve(printed, knowledge_id=11), 2, 2)
+    assert [o["knowledge_id"] for o in before["before"]] == [10]
+    answer = game_graph.around(g, game_graph.resolve(g, knowledge_id=11), 2, 2)
+    assert [(o["knowledge_id"], o["position"]) for o in answer["before"]] == [(10, 1), (32, 2)]
+    assert [(o["knowledge_id"], o["position"]) for o in answer["after"]] == [(12, 4), (13, 5)]
+    assert answer["object"]["position"] == 3 and answer["book_count"] == 24
+    assert [(o["knowledge_id"], o["position"]) for o in game_graph.section(printed, 101)["objects"]] == [(10, 1)]
+    assert [(o["knowledge_id"], o["position"]) for o in game_graph.section(g, 101)["objects"]] == [(10, 1), (32, 2)]
+    assert [(o["knowledge_id"], o["position"]) for o in game_graph.section(printed, 121)["objects"]] == [
+        (31, 23), (32, 24)]
+    assert [(o["knowledge_id"], o["position"]) for o in game_graph.section(g, 121)["objects"]] == [(31, 24)]
+    assert game_graph.section(g, 101)["objects"][1]["section_id"] == 101
+
+
+def test_used_by_crystal_and_closure_list_a_book_in_placed_order():
+    printed, g = placed_graph(False), placed_graph()
+    ten = game_graph.resolve(g, knowledge_id=10)
+    assert [r["knowledge_id"] for r in game_graph.arrows(printed, ten, "used_by")["results"]] == [11, 12, 31, 32]
+    assert [r["knowledge_id"] for r in game_graph.arrows(g, ten, "used_by")["results"]] == [32, 11, 12, 31]
+    paged = game_graph.arrows(g, ten, "used_by", max_chars=20000)
+    assert [r["knowledge_id"] for r in paged["results"]] == [32, 11, 12, 31]
+    assert [m["knowledge_id"] for m in game_graph.crystal(printed, 9032)["members"]] == [33, 32]
+    assert [m["knowledge_id"] for m in game_graph.crystal(g, 9032)["members"]] == [32, 33]
+    assert [m["knowledge_id"] for m in game_graph.crystal(g, 9032, page=1)["members"]] == [32, 33]
+    start = game_graph.closure(printed, game_graph.resolve(printed, knowledge_id=32))["crystals"][0]
+    assert (start["reader_members"], start["followed"], start["shown"]["knowledge_id"]) == ([33, 32], [33, 32], 33)
+    start = game_graph.closure(g, game_graph.resolve(g, knowledge_id=32))["crystals"][0]
+    assert (start["reader_members"], start["followed"], start["shown"]["knowledge_id"]) == ([32, 33], [32, 33], 32)
+
+
+def test_another_book_reads_as_before_when_one_book_is_placed():
+    printed, g = placed_graph(False), placed_graph()
+    for source in (printed, g):
+        assert [(m["knowledge_id"], m["default"]) for m in game_graph.crystal(source, 9013)["members"]] == [
+            (50, True), (13, False)]
+        assert game_graph.around(source, game_graph.resolve(source, knowledge_id=53), 1, 1)["object"]["position"] == 3
+    assert game_graph.closure(printed, game_graph.resolve(printed, knowledge_id=52), reader_grimoire_id=M) == \
+        game_graph.closure(g, game_graph.resolve(g, knowledge_id=52), reader_grimoire_id=M)
+
+
+def test_the_section_route_by_object_opens_the_section_the_reader_meets_it_in(client):
+    g = client.graph
+    add_exercise(g)
+    assert client.get("/api/game/graph/section?knowledge_id=32", headers=HEADERS).json()["section"]["section_id"] == 121
+    place_book(g, {32: 10})
+    answer = client.get("/api/game/graph/section?knowledge_id=32", headers=HEADERS).json()
+    assert answer["section"]["section_id"] == 101
+    assert [(o["knowledge_id"], o["position"]) for o in answer["objects"]] == [(10, 1), (32, 2)]
+    shown = client.get("/api/game/graph/object?knowledge_id=32", headers=HEADERS).json()
+    assert shown["object"]["section_id"] == 101 and shown["object"]["position"] == 2
+    around = client.get("/api/game/graph/around?knowledge_id=11&before=1&after=0", headers=HEADERS).json()
+    assert [o["knowledge_id"] for o in around["before"]] == [32]
+
+
+def test_every_order_and_section_in_the_sql_is_the_placed_one():
+    assert game_graph._ORDER.startswith("k.placed_order NULLS LAST, ")
+    assert game_graph._ORDER.endswith(put_after.PRINTED_ORDER) and put_after.PRINTED_ORDER in book_read._OBJECTS
+    section = "COALESCE(k.placed_section_id, k.section_id) AS section_id"
+    order = " ".join(game_graph._ORDER.split())
+    calls = {
+        "find": lambda s: s.find(knowledge_id=1),
+        "objects": lambda s: s.objects([1], working=True),
+        "positions": lambda s: s.positions(18, [1]),
+        "window": lambda s: s.window(18, 1, 5),
+        "section_objects": lambda s: s.section_objects(18, 3, 10),
+        "book_members": lambda s: s.book_members([9], [18]),
+        "first_members": lambda s: s.first_members([9]),
+        "members_page": lambda s: s.members_page(9, 18, 0, 500),
+    }
+    for name, call in calls.items():
+        cur = RecordingCursor()
+        call(SqlGraph(cur))
+        [(sql, _)] = cur.statements
+        if name in ("find", "objects", "positions", "window", "section_objects"):
+            assert section in sql, name
+            assert "k.section_id AS section_id" not in sql, name
+        if name not in ("find", "objects"):
+            assert order in sql, name
+    cur = RecordingCursor()
+    SqlGraph(cur).section_objects(18, 3, 10)
+    assert "ranked WHERE section_id = %s" in cur.statements[0][0]  # the placed section, from _RANKED

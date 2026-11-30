@@ -134,6 +134,8 @@ Every graph route reads PostgreSQL only and touches no vector. A route that take
  "type": "theorem", "crystal_id": 26895, "crystal_size": 8}
 ```
 
+Book order on these routes is the reader order of the game's book ([game accounts](game-accounts.md#books-and-notes)): the printed order, and since put-after placement (30 November 2026, unreleased), in a book whose upload put exercises after the objects they practise, that placed order. Every `position`, `book_count`, `before` and `after`, a section's objects, the members of a crystal and of a closure, uses, used-by, dependencies, `away`, `far` and what a detached proof proves follow it. A graph object's `section_id` is the section the reader meets it in: a placed exercise's is that of the object it follows, every other object's its printed one. So `GET /api/game/graph/section` by an object opens that section, and a section's objects are those the reader meets there. This differs from the game's book, whose `section_id` stays printed. A book without placement answers exactly as before ([data architecture](architecture/data.md)).
+
 ### Pages and a cap on characters
 
 Since 0.0.20 the object, crystal, uses, used-by and closure routes take `paged`, `max_chars` (2,000 to 200,000) and `page` (1 to 100,000, default 1). Every parameter 0.0.20 adds to these routes acts only with `paged=true`: `max_chars` and `page` on all five, `objects` and `leave_out` on the closure, and `reader_grimoire_id` on the crystal route (the closure's own `reader_grimoire_id` is 0.0.19's and always acts).

@@ -324,6 +324,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS section_book_source_key_unique
 ALTER TABLE knowledge ADD COLUMN IF NOT EXISTS source_key text;
 ALTER TABLE knowledge ADD COLUMN IF NOT EXISTS source_metadata jsonb NOT NULL DEFAULT '{}'::jsonb;
 ALTER TABLE knowledge ADD COLUMN IF NOT EXISTS is_active boolean NOT NULL DEFAULT true;
+-- Put-after placement (migration 019): an object's place in the placed order and a placed exercise's
+-- section, NULL in a book without placement (services/put_after.py).
+ALTER TABLE knowledge ADD COLUMN IF NOT EXISTS placed_order int;
+ALTER TABLE knowledge ADD COLUMN IF NOT EXISTS placed_section_id int;
 CREATE UNIQUE INDEX IF NOT EXISTS knowledge_section_source_key_unique
     ON knowledge (section_id, source_key) WHERE source_key IS NOT NULL;
 CREATE INDEX IF NOT EXISTS knowledge_active_source_idx

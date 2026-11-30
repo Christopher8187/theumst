@@ -272,7 +272,7 @@ def uploaded(fill, monkeypatch, *, objects):
     turns the book's old objects off and `objects` on, as _deactivate_book_state and _upsert_objects do."""
     import asyncio
 
-    from app.services import book_ingestion, book_read
+    from app.services import book_ingestion, book_read, put_after
 
     def deactivate(cur, grimoire_id):
         for row in fill.library.objects.values():
@@ -306,6 +306,7 @@ def uploaded(fill, monkeypatch, *, objects):
     monkeypatch.setattr(book_ingestion, "_deactivate_book_state", deactivate)
     monkeypatch.setattr(book_ingestion, "_upsert_sections", lambda cur, grimoire_id, language_id, sections: {})
     monkeypatch.setattr(book_ingestion, "_upsert_objects", upsert_objects)
+    monkeypatch.setattr(put_after, "refresh", lambda cur, grimoire_id, **options: 0)
     monkeypatch.setattr(book_read, "refresh_all",
                         lambda cur, grimoire_id: {book_read.WEB: book_read.BookReadResult("written")})
     monkeypatch.setattr(book_ingestion, "_stale_embedding_points", lambda cur, grimoire_id: [])
@@ -349,7 +350,7 @@ def test_with_qdrant_off_an_upload_writes_no_words(fill, monkeypatch):
 
 
 def test_a_submission_writes_its_objects_words(fill, monkeypatch):
-    from app.services import book_read, knowledge
+    from app.services import book_read, knowledge, put_after
 
     answers = iter([{"language_id": 1}, {"knowledge_crystal_id": 77}, {"knowledge_id": 4100}])
 
@@ -373,6 +374,7 @@ def test_a_submission_writes_its_objects_words(fill, monkeypatch):
     monkeypatch.setattr(knowledge, "_queue_embeddings", lambda cur, context, embeddings: [])
     monkeypatch.setattr(knowledge, "_index_pending_embeddings", lambda points: ([], []))
     monkeypatch.setattr(book_read, "lock", lambda cur, grimoire_id: None)
+    monkeypatch.setattr(put_after, "refresh", lambda cur, grimoire_id, **options: 0)
     monkeypatch.setattr(book_read, "refresh_all", lambda cur, grimoire_id: {})
     payload = SimpleNamespace(
         embeddings=[], book="b12", section="s5",

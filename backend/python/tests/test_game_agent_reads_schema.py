@@ -74,13 +74,14 @@ def test_every_statement_can_run_again_and_none_changes_a_row():
     assert "%" not in MIGRATION
 
 
-def test_018_is_pinned_last_with_its_three_indexes_as_the_markers():
+def test_018_is_pinned_after_017_with_its_three_indexes_as_the_markers():
     data = MIGRATION_PATH.read_bytes()
     assert b"\r" not in data  # .gitattributes keeps *.sql at LF on every machine
     assert hashlib.sha256(data).hexdigest() == GAME_AGENT_READS.sha256
     migrations = reviewed_migrations.REVIEWED_MIGRATIONS
-    assert migrations[-1] is GAME_AGENT_READS
-    assert migrations[-2].key == "book_game_read_v1"
+    # 019 (put-after placement, test_put_after_schema.py) follows it
+    assert migrations[-2] is GAME_AGENT_READS and migrations[-1].key == "put_after_placement_v1"
+    assert migrations[-3].key == "book_game_read_v1"
     assert GAME_AGENT_READS.filename == "018_game_agent_reads.sql"
     assert [(marker.kind, marker.name) for marker in GAME_AGENT_READS.exclusive_markers] == [
         ("relation", f"public.{name}") for name in INDEXES

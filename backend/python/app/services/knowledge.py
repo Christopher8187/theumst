@@ -15,7 +15,7 @@ from ..schemas import (
     SectionReference,
     SemanticEmbeddingInput,
 )
-from . import book_read, word_index_fill
+from . import book_read, put_after, word_index_fill
 from .qdrant import qdrant_service
 
 
@@ -342,7 +342,9 @@ def submit_knowledge(payload: KnowledgeSubmission) -> dict[str, Any]:
             "working_type": payload.knowledge.type,
         }
         pending_points = _queue_embeddings(cur, context=context, embeddings=payload.embeddings)
-        # The new object, and any new section, change the book's whole reads before this commits.
+        # The new object, and any new section, change the book's whole reads before this commits; in a book that
+        # holds a put_after it takes its place in the placement too.
+        put_after.refresh(cur, grimoire_id)
         book_read.refresh_all(cur, grimoire_id)
 
     # Its words in the game's search, once it is committed (0.0.20).

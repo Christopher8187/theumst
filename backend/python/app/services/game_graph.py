@@ -10,7 +10,13 @@ only calls those methods, so the unit tests run it over an in-memory graph.
 
 Arrows are the graph sidecar's (knowledge_graph_edge), kept per book: in `dependency` the target
 uses the source, in `supports` the source supports the target. Crystals join books. An object's
-place in its book is the reader order of the whole-book read (book_read._OBJECTS).
+place in its book is the reader order of the game's whole-book read: the printed order
+(book_read._OBJECTS), with put-after placement (30 November 2026) in a book that holds one, where an
+exercise the pipeline marks comes straight after the object it names. Every read here orders by
+knowledge.placed_order first, which services/put_after.py fills for such a book and leaves NULL in
+any other, so a book without placement is read as before. An object's `section_id` here is the
+section the reader meets it in: a placed exercise's is the section of the object it follows
+(knowledge.placed_section_id), every other object's its printed one.
 
 Since 0.0.20 the closure, the crystal, uses and used-by take `max_chars` and `page`: an answer then stays
 within max_chars characters as the door hands it to an agent, and what does not fit comes on the next page.
@@ -25,7 +31,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Iterator, Mapping, Protocol, Sequence
 from urllib.parse import quote
 
-from . import book_read
+from . import book_read, put_after
 from .book_read import contents_order
 
 # --- limits -------------------------------------------------------------------------------
@@ -145,12 +151,15 @@ JOIN section s ON s.section_id = k.section_id
 JOIN grimoire g ON g.grimoire_id = s.grimoire_id AND g.source_metadata->>'demo' = 'true'
 """
 
-# book_read._OBJECTS' order: the reader order of the whole-book read and the Web Demo's list.
-_ORDER = """COALESCE((k.source_metadata->>'demo_order')::int, 2147483647),
-         k.source_metadata->'order' NULLS LAST, k.knowledge_id"""
+# The reader order of the game's whole-book read: its placement where the book holds one (put_after.refresh
+# fills placed_order for every object of such a book), then book_read._OBJECTS' printed order, which alone
+# decides in a book without placement.
+_ORDER = f"""k.placed_order NULLS LAST, {put_after.PRINTED_ORDER}"""
+# The section the reader meets an object in: a placed exercise's placed section, else its printed one.
+_SECTION = "COALESCE(k.placed_section_id, k.section_id)"
 
-_OBJECT_COLUMNS = """
-k.knowledge_id, k.source_key, s.grimoire_id, COALESCE(lg.title, '') AS book_title, k.section_id,
+_OBJECT_COLUMNS = f"""
+k.knowledge_id, k.source_key, s.grimoire_id, COALESCE(lg.title, '') AS book_title, {_SECTION} AS section_id,
 COALESCE(btrim(lk.label), '') AS label, COALESCE(btrim(k.name), '') AS name, lk.statement, k.type,
 k.knowledge_crystal_id AS crystal_id, COALESCE(z.crystal_size, 0) AS crystal_size
 """
@@ -186,7 +195,7 @@ def _objects_sql(where: str, *, working: bool = False, tail: str = "") -> str:
     """
 
 _RANKED = f"""
-SELECT k.knowledge_id, k.section_id,
+SELECT k.knowledge_id, {_SECTION} AS section_id,
        row_number() OVER (ORDER BY {_ORDER}) AS position, count(*) OVER () AS total
 FROM knowledge k
 {_VISIBLE}
