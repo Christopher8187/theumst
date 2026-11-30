@@ -11,16 +11,19 @@ counts once as the `graph` kind of the key's per-minute allowance, the tier's nu
 (services/game_graph.py). Errors are /api/game's {"code", "detail"}. docs/game-agents.md gives the
 shapes.
 
-Since 0.0.20 the object, crystal, uses, used-by and closure routes come a page at a time within a cap on
-characters, but only with paged=true: without it max_chars and page are dropped unread and each answers as
-in 0.0.19.
+Since 0.0.20 the object, crystal, uses, used-by and closure routes take parameters 0.0.19 does not know:
+max_chars and page on all five, objects and leave_out on the closure, reader_grimoire_id on the crystal
+route. They act only with paged=true. Without it the request is answered as the same request with them
+taken out (_SizedRoute), so a door built for 0.0.19, which already sends them, gets 0.0.19's answers.
 """
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Callable, Coroutine, Literal
+from urllib.parse import parse_qsl
 
-from fastapi import APIRouter, Depends, Query, Request
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi.routing import APIRoute
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from ..database import transaction
 from ..dependencies import DEMO_ACCESS_POINT
@@ -30,18 +33,73 @@ from .game import GameError, _install_id, _invalid, _key, _no_store
 
 GRAPH_KIND = "graph"
 SOURCE_KEY_MAX_CHARACTERS = 200
+_BOOL = TypeAdapter(bool)
+
+
+def _paged_on(request: Request) -> bool:
+    """Whether the request says paged=true as FastAPI reads the `paged` parameter: its last value, and true for
+    pydantic's words for true (true, 1, yes, on, t, y, in any case). A value FastAPI refuses is not true here,
+    and FastAPI then answers it 422 as before."""
+    value = request.query_params.get("paged")
+    if value is None:
+        return False
+    try:
+        return _BOOL.validate_python(value)
+    except ValidationError:
+        return False
+
+
+def _taken_out(query_string: bytes, names: frozenset[str]) -> bytes:
+    """query_string less every parameter named in names, each piece's name read as Starlette reads it
+    (parse_qsl of its Latin-1 text); every other piece is kept byte for byte and in its place."""
+    return b"&".join(piece for piece in query_string.split(b"&")
+                     if not any(name in names for name, _ in parse_qsl(piece.decode("latin-1"),
+                                                                       keep_blank_values=True)))
+
+
+def _adds(*names: str):
+    """Marks a sized route with the parameters 0.0.20 adds to it, which _SizedRoute takes out without paged=true."""
+    def mark(endpoint):
+        endpoint.added_in_0_0_20 = frozenset(names)
+        return endpoint
+    return mark
+
+
+class _SizedRoute(APIRoute):
+    """0.0.20 (the second independent read, 29 November): on a route marked with _adds, a request without
+    paged=true is answered as the same request without the parameters 0.0.20 adds, before FastAPI reads any of
+    them. Its status and body are then the answer to that request to the character: no page, no cap, no walk
+    from several objects, no branch left out, no 422 for their values, as 0.0.19 ignores parameters it does not
+    know. With paged=true the request goes through whole."""
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handler = super().get_route_handler()
+        names = getattr(self.endpoint, "added_in_0_0_20", None)
+        if not names:
+            return handler
+
+        async def sized(request: Request) -> Response:
+            if not _paged_on(request):
+                scope = dict(request.scope)
+                scope["query_string"] = _taken_out(request.scope.get("query_string", b""), names)
+                request = Request(scope, request.receive)
+            return await handler(request)
+
+        return sized
+
 
 router = APIRouter(
     prefix="/api/game/graph", tags=["game"], dependencies=[Depends(_no_store), Depends(_install_id)],
+    route_class=_SizedRoute,
 )
 
 KnowledgeId = Annotated[int | None, Query(ge=1, le=2_147_483_647)]
 SourceKey = Annotated[str | None, Query(min_length=1, max_length=SOURCE_KEY_MAX_CHARACTERS)]
 BookId = Annotated[int | None, Query(ge=1, le=2_147_483_647)]
 # 0.0.20: an answer's size as the door hands it on, and which page of a long answer. They act only with
-# paged=true. Without it they are ignored whole, whatever they hold, as 0.0.19 ignores parameters it does not know:
-# a door built before 0.0.20 already sends them, and must keep 0.0.19's answers (the independent read of 29
-# November). So they are read as text and checked only when paged is on (_sized).
+# paged=true. Without it _SizedRoute takes them out, whatever they hold, as 0.0.19 ignores parameters it does not
+# know: a door built before 0.0.20 already sends them, and must keep 0.0.19's answers (the independent read of 29
+# November). They are read as text and checked by _sized.
 Paged = Annotated[bool, Query()]
 MaxChars = Annotated[str | None, Query()]
 Page = Annotated[str | None, Query()]
@@ -132,6 +190,7 @@ def _answer(read, *args, **kwargs) -> dict[str, Any]:
 
 
 @router.get("/object")
+@_adds("max_chars", "page")
 def get_object(request: Request, knowledge_id: KnowledgeId = None, source_key: SourceKey = None,
                grimoire_id: BookId = None, max_chars: MaxChars = None, page: Page = None, paged: Paged = False):
     """One object in full with its support component in full and what the component uses (history A4).
@@ -147,10 +206,12 @@ def get_object(request: Request, knowledge_id: KnowledgeId = None, source_key: S
 
 
 @router.get("/crystal")
+@_adds("max_chars", "page", "reader_grimoire_id")
 def get_crystal(request: Request, crystal_id: KnowledgeId = None, knowledge_id: KnowledgeId = None,
                 source_key: SourceKey = None, grimoire_id: BookId = None, reader_grimoire_id: BookId = None,
                 max_chars: MaxChars = None, page: Page = None, paged: Paged = False):
-    """A crystal's members in every visible book, by the crystal's id or one of its members."""
+    """A crystal's members in every visible book, by the crystal's id or one of its members. With paged=true,
+    reader_grimoire_id (0.0.20) puts the reader's book's members right after the preferred one."""
     max_chars, page = _sized(paged, max_chars, page)
     if crystal_id is not None and (knowledge_id is not None or source_key is not None):
         raise _invalid("Send crystal_id, or one of knowledge_id and source_key", "crystal_id")
@@ -176,6 +237,7 @@ def _arrows(request: Request, direction: str, knowledge_id, source_key, grimoire
 
 
 @router.get("/uses")
+@_adds("max_chars", "page")
 def get_uses(request: Request, knowledge_id: KnowledgeId = None, source_key: SourceKey = None,
              grimoire_id: BookId = None, max_chars: MaxChars = None, page: Page = None, paged: Paged = False):
     """What the object uses directly, in book order."""
@@ -183,6 +245,7 @@ def get_uses(request: Request, knowledge_id: KnowledgeId = None, source_key: Sou
 
 
 @router.get("/used-by")
+@_adds("max_chars", "page")
 def get_used_by(request: Request, knowledge_id: KnowledgeId = None, source_key: SourceKey = None,
                 grimoire_id: BookId = None, max_chars: MaxChars = None, page: Page = None, paged: Paged = False):
     """What uses the object directly, in book order."""
@@ -190,6 +253,7 @@ def get_used_by(request: Request, knowledge_id: KnowledgeId = None, source_key: 
 
 
 @router.get("/closure")
+@_adds("max_chars", "page", "objects", "leave_out")
 def get_closure(
     request: Request,
     knowledge_id: KnowledgeId = None,
@@ -205,8 +269,8 @@ def get_closure(
     paged: Paged = False,
 ):
     """The closure over crystals, down or up, across books, nearest first inside a budget of words. With
-    objects (0.0.20), one walk from several objects; with leave_out, crystals of cancelled branches are not
-    entered. max_chars and page act with paged=true only."""
+    paged=true and objects (0.0.20), one walk from several objects; with leave_out, crystals of cancelled
+    branches are not entered. Without paged=true objects, leave_out, max_chars and page are taken out."""
     max_chars, page = _sized(paged, max_chars, page)
     starts = _ids(objects, "objects", game_graph.STARTS_MOST)
     cancelled = _ids(leave_out, "leave_out", game_graph.LEAVE_OUT_MOST) or []

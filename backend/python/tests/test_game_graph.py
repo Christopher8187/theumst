@@ -10,6 +10,7 @@ batches in PostgreSQL.
 """
 from __future__ import annotations
 
+import itertools
 import json
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -833,7 +834,7 @@ def test_the_shared_closure_is_not_the_two_closures_glued():
 
 
 def test_the_closure_route_takes_objects_and_leave_out(client):
-    base = "/api/game/graph/closure?reader_grimoire_id=18"
+    base = "/api/game/graph/closure?reader_grimoire_id=18&paged=true"
     commas = client.get(base + "&objects=13,52&leave_out=9011", headers=HEADERS)
     assert commas.status_code == 200, commas.text
     assert crystals_of(commas.json()) == [9013, 9052, 9012, 9053, 9054, 9010]
@@ -1112,6 +1113,74 @@ def test_with_paged_max_chars_and_page_act_and_are_checked(client):
     assert unclear.status_code == 422 and unclear.json()["errors"][0]["field"] == "query.paged"
 
 
+# --- 0.0.20: without paged=true, every parameter 0.0.20 adds to a sized route is ignored (the second read) -------
+
+# Each sized route as a door built before 0.0.20 may ask it, with what 0.0.20 adds to that route: a list of the
+# fragments a door may send for each added parameter, good values first, then bad ones. 0.0.19 ignores them all. A
+# door built before 0.0.20 sends objects and leave_out to the closure, and on 0.0.19's 422 for objects alone it
+# walks each object itself and leaves the branches out itself.
+_SIZE = {"max_chars": ["max_chars=32000", "max_chars=3000", "max_chars=x", "max_chars=1"],
+         "page": ["page=2", "page=1", "page=0", "page=-3"]}
+_STARTS = {"objects": ["objects=13,52", "objects=13&objects=52", "objects=10", "objects=x", "objects=%C2%B2",
+                       "&".join(f"objects={n}" for n in range(1, 102)), "objects="],
+           "leave_out": ["leave_out=9011", "leave_out=9011,9012&leave_out=9013", "leave_out=x",
+                         "&".join(f"leave_out={n}" for n in range(1, 502))]}
+ADDED = [
+    ("/api/game/graph/object?knowledge_id=13", _SIZE),
+    ("/api/game/graph/crystal?crystal_id=9011", {**_SIZE, "reader_grimoire_id": [
+        "reader_grimoire_id=18", "reader_grimoire_id=25", "reader_grimoire_id=0", "reader_grimoire_id=x"]}),
+    ("/api/game/graph/crystal?knowledge_id=13", {**_SIZE, "reader_grimoire_id": ["reader_grimoire_id=18"]}),
+    ("/api/game/graph/uses?knowledge_id=13", _SIZE),
+    ("/api/game/graph/used-by?knowledge_id=10", _SIZE),
+    ("/api/game/graph/closure?knowledge_id=10&direction=up&words=300", {**_SIZE, **_STARTS}),
+    ("/api/game/graph/closure?knowledge_id=52&reader_grimoire_id=18&direction=down&words=100", {**_SIZE, **_STARTS}),
+    ("/api/game/graph/closure?direction=down&reader_grimoire_id=18", {**_SIZE, **_STARTS}),  # objects alone
+]
+
+
+def _with_added(added):
+    """Every way the test sends a route's added parameters: each fragment alone, every set of the parameters
+    together (their first fragments), and all of them at once with their last, bad, fragments."""
+    names = sorted(added)
+    asked = [[fragment] for name in names for fragment in added[name]]
+    for size in range(2, len(names) + 1):
+        asked += [[added[name][0] for name in chosen] for chosen in itertools.combinations(names, size)]
+    asked.append([added[name][-1] for name in names])
+    return asked
+
+
+@pytest.mark.parametrize("path, added", ADDED, ids=[path.split("graph/")[1] for path, _ in ADDED])
+def test_without_paged_every_added_parameter_is_ignored_and_the_answer_is_the_one_without_them(client, path, added):
+    # The second read: without paged=true, objects and leave_out still acted on the closure and turned its pages on
+    # while the door's page was dropped, so an old door got half the crystals and page 1 again and again. Now the
+    # answer, status and body, is the answer to the same request with every parameter 0.0.20 adds removed.
+    client.graph.__dict__.update(wide(users=650, members=700).__dict__)
+    for switch in ("", "&paged=false", "&paged=Off", "&paged=maybe"):  # left out, two spellings of false, refused
+        without = client.get(path + switch, headers=HEADERS)
+        for fragments in _with_added(added):
+            asked = path + switch + "".join("&" + fragment for fragment in fragments)
+            response = client.get(asked, headers=HEADERS)
+            assert (response.status_code, response.text) == (without.status_code, without.text), asked[:160]
+    assert client.get(path, headers=HEADERS).status_code == (422 if "?direction" in path else 200)
+
+
+def test_with_paged_the_added_parameters_act_as_built(client):
+    client.graph.__dict__.update(wide(users=650, members=700).__dict__)
+    crystal = "/api/game/graph/crystal?crystal_id=9011&reader_grimoire_id=25"
+    ordered = [m["knowledge_id"] for m in client.get(crystal + "&paged=true", headers=HEADERS).json()["members"]]
+    plain = [m["knowledge_id"] for m in client.get(crystal, headers=HEADERS).json()["members"]]
+    assert ordered != plain and ordered[0] == 51  # book 25's member first, as the reader's book asks
+    refused = client.get("/api/game/graph/crystal?crystal_id=9011&reader_grimoire_id=0&paged=y", headers=HEADERS)
+    assert refused.status_code == 422 and refused.json()["errors"][0]["field"] == "query.reader_grimoire_id"
+    closure = "/api/game/graph/closure?reader_grimoire_id=18&objects=13,52&leave_out=9011"
+    walked = client.get(closure + "&paged=T", headers=HEADERS)
+    assert walked.status_code == 200 and walked.json()["left_out"] == [9011] and walked.json()["page"] == 1
+    assert client.get(closure, headers=HEADERS).status_code == 422  # objects alone, as 0.0.19 answers
+    many = client.get("/api/game/graph/closure?reader_grimoire_id=18&paged=yes&"
+                      + "&".join(f"objects={n}" for n in range(1, 102)), headers=HEADERS)
+    assert many.status_code == 422 and many.json()["errors"][0]["field"] == "query.objects"
+
+
 # --- 0.0.20: pages that meet, whichever page is asked (the independent read, 29 November) ---------
 
 PROOF = ("Let $x\\in X$ and choose an open set $U\\ni x$ with $f(U)\\subseteq V$; then by the lemma the family "
@@ -1173,7 +1242,7 @@ def test_a_page_number_with_one_more_digit_moves_no_item():
 def test_odd_ids_in_objects_and_leave_out_answer_422_not_500(client):
     # str.isdigit() is true for "²" and other digits int() refuses, and int() refuses a run of more than 4,300
     # digits: each ended in an unhandled ValueError (the reader's routes_check.py).
-    base = "/api/game/graph/closure?direction=down&reader_grimoire_id=18"
+    base = "/api/game/graph/closure?direction=down&reader_grimoire_id=18&paged=true"
     for query, field in (("&objects=%C2%B2", "objects"), ("&objects=13,%D9%A1%D9%A2", "objects"),
                          ("&objects=" + "9" * 5000, "objects"), ("&objects=" + "0" * 11 + "13", "objects"),
                          ("&knowledge_id=13&leave_out=%C2%B2", "leave_out"),
