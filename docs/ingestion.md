@@ -25,7 +25,7 @@ Since put-after placement (30 November 2026, unreleased) an object of type `exer
 - `itself`: it names its own object. `Object 'k': source_metadata.put_after names the object itself`
 - `unknown_object`: no object of the upload has that source key, matched exactly. `Object 'k': source_metadata.put_after names 'x', which is no object of this upload`
 - `ambiguous_object`: two or more objects of the upload hold that source key, which happens only in different sections. `Object 'k': source_metadata.put_after names 'x', which 2 objects of this upload hold`
-- `circle`: following the pointers comes back to the object. `Object 'a': following source_metadata.put_after comes back to it: 'a' -> 'b' -> 'a'`
+- `circle`: following the pointers comes back to the object. `Object 'a': following source_metadata.put_after comes back to it: 'a' -> 'b' -> 'a'`. A circle of more than 12 objects is named by its first 12 and its size: `... -> 'l' -> ... (40 objects in all) -> 'a'`.
 
 The key is stored with the rest of `source_metadata`, and the printed `order` and the object's section stay as sent. In the same transaction, after the graph sidecar and before the whole-book reads, the upload stores the book's placement for the game agents' graph reads, and clears it when a re-upload no longer gives the key. The receipt's `put_after_count` gives the placements the book now holds, 0 without the key. Single-object submission takes no `source_metadata`, but it stores its book's placement again, so a new object takes its place at the end. [Data architecture](architecture/data.md) owns the rule, the storage and what the reads give.
 

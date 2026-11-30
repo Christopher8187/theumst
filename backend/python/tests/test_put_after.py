@@ -12,6 +12,7 @@ import asyncio
 import hashlib
 import io
 import json
+import time
 import zipfile
 from contextlib import contextmanager
 from inspect import getsource
@@ -166,6 +167,23 @@ def test_the_first_broken_object_in_the_uploads_order_is_named():
     with pytest.raises(put_after.Refused) as caught:
         put_after.check_upload([exercise("first", "nowhere"), exercise("second", "")])
     assert caught.value.source_key == "first"
+
+
+def test_a_long_chain_or_circle_in_an_upload_is_checked_in_one_pass():
+    # each exercise names the next and the last a theorem: 20,000 pointers, each key walked once
+    objects = [{"source_key": "t", "type": "theorem", "source_metadata": {}}]
+    objects += [exercise(f"e{n}", f"e{n + 1}" if n < 19999 else "t") for n in range(20000)]
+    started = time.perf_counter()
+    assert len(put_after.check_upload(objects)) == 20000
+    # the last names the first instead: a circle of 20,000, refused at the upload's first object on it
+    objects[-1] = exercise("e19999", "e0")
+    with pytest.raises(put_after.Refused) as caught:
+        put_after.check_upload(objects)
+    assert time.perf_counter() - started < 5  # a walk from every object took 8 seconds for a chain of 2,000
+    assert (caught.value.rule, caught.value.source_key) == ("circle", "e0")
+    # a long circle is named by its first objects and its size, not by all of it
+    assert caught.value.message.endswith("-> 'e11' -> ... (20000 objects in all) -> 'e0'")
+    assert len(caught.value.message) < 400
 
 
 def archive(manifest):

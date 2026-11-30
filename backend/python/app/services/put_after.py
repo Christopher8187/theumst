@@ -34,6 +34,8 @@ from psycopg2.extras import execute_values
 
 EXERCISE = "exercise"
 KEY = "put_after"
+# How many objects of a circle a refusal names before it only counts the rest.
+CIRCLE_SHOWN = 12
 
 # The printed order: book_read._OBJECTS', the whole-book read's and the Web Demo's list's. game_graph._ORDER
 # puts knowledge.placed_order before it.
@@ -181,14 +183,34 @@ def check_upload(objects: Sequence[Any]) -> dict[str, str]:
                                                    f"which {holders[value]} objects of this upload hold")
         pointers[key] = value
         order.append(key)
-    for key in order:  # a key several objects hold is never named, so each walk below is one object's
-        path, at = [key], pointers[key]
-        while at != key and at in pointers and at not in path:
-            path.append(at)
+    # A key several objects hold is never named, so each walk below is one object's. Every key is walked once
+    # (1 on the walk being made, 2 done), so the check is linear however long the chains are.
+    state: dict[str, int] = {}
+    circle: set[str] = set()
+    for start in order:
+        if start in state:
+            continue
+        walk: dict[str, int] = {}
+        at = start
+        while at in pointers and at not in state:
+            state[at] = 1
+            walk[at] = len(walk)
             at = pointers[at]
-        if at == key:
+        if state.get(at) == 1:  # this walk met itself: a circle, from `at` on
+            circle.update(list(walk)[walk[at]:])
+        for key in walk:
+            state[key] = 2
+    for key in order:
+        if key in circle:
+            path, at = [key], pointers[key]
+            while at != key:
+                path.append(at)
+                at = pointers[at]
+            shown = [repr(step) for step in path[:CIRCLE_SHOWN]]
+            if len(path) > CIRCLE_SHOWN:
+                shown.append(f"... ({len(path)} objects in all)")
             raise Refused(key, "circle", f"Object {key!r}: following source_metadata.put_after comes back to it: "
-                                         + " -> ".join(repr(step) for step in path + [key]))
+                                         + " -> ".join(shown + [repr(key)]))
     return pointers
 
 
