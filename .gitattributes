@@ -1,2 +1,4 @@
 
 *.sql text eol=lf
+# The put-after cases the site and the game share, kept byte for byte as the game keeps its copy.
+backend/python/tests/put_after_cases.json text eol=lf
