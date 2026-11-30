@@ -39,7 +39,7 @@ Migration 017 adds `book_game_read`, with `book_read`'s columns, for the answer 
 
 Since 0.0.21 the game's answer gives a book that holds a placement in placed order. An exercise's stored `source_metadata.put_after` names, by source key, the object it is read straight after ([ingestion](../ingestion.md)). `services/put_after.py` holds the one rule, which the game applies again to the answer:
 
-1. A pointer is kept when its object is an exercise or a hint (type `advice`), it names one active object of the book's answer (by its source key, held by no other object there), not the exercise itself, and following the pointers from the exercise never comes back to it. An exercise naming a member of such a circle keeps its pointer. Every other pointer is left out and its object stays where it is printed; a read never fails on one.
+1. A pointer is kept when its object is an exercise, it names one active object of the book's answer (by its source key, held by no other object there), not the exercise itself, and following the pointers from the exercise never comes back to it. An exercise naming a member of such a circle keeps its pointer. Every other pointer is left out and its object stays where it is printed; a read never fails on one.
 2. The objects without a kept pointer keep the printed order above.
 3. Each exercise with a kept pointer comes straight after the object it names. Exercises naming the same object follow it in printed order, each followed in turn by those naming it.
 4. A placed exercise is in the section of the object it follows; through a chain, that of the first object that is not itself placed. Every other object keeps its printed section.

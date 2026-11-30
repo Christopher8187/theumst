@@ -85,6 +85,7 @@ def test_which_pointers_are_kept_in_the_hint_cases():
 
 def test_only_the_types_exercise_and_advice_exactly_are_placed():
     for type_, placed in (("exercise", True), ("advice", True), ("Advice", False), ("hint", False),
+                          (" advice", False), ("advice ", False), ("exercise\n", False),
                           ("supporting_exercise", False), ("remark", False), (None, False)):
         objects = [{"id": 1, "type": "theorem", "section_id": 10, "put_after": None},
                    {"id": 2, "type": "definition", "section_id": 10, "put_after": None},
@@ -175,6 +176,9 @@ REFUSALS = [
     ("wrong_type", [UPLOAD[0], exercise("x", "scope-ab12:7", type_="Advice")],  # types are matched exactly
      "Object 'x' is of type 'Advice'; only an exercise or a hint (type advice) may carry source_metadata.put_after"),
     ("wrong_type", [UPLOAD[0], exercise("x", "scope-ab12:7", type_="hint")], None),
+    ("wrong_type", [UPLOAD[0], exercise("x", "scope-ab12:7", type_=" advice")], None),  # nor with a space beside it
+    ("wrong_type", [UPLOAD[0], exercise("x", "scope-ab12:7", type_="advice ")], None),
+    ("wrong_type", [UPLOAD[0], exercise("x", "scope-ab12:7", type_="exercise\n")], None),
     ("wrong_type", [UPLOAD[0], exercise("x", "scope-ab12:7", type_=None)],
      "Object 'x' is of type 'just a statement'; only an exercise or a hint (type advice) may carry "
      "source_metadata.put_after"),
