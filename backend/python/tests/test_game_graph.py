@@ -1412,3 +1412,31 @@ def test_every_order_and_section_in_the_sql_is_the_placed_one():
     cur = RecordingCursor()
     SqlGraph(cur).section_objects(18, 3, 10)
     assert "ranked WHERE section_id = %s" in cur.statements[0][0]  # the placed section, from _RANKED
+
+
+# --- put-after placement of a hint (30 November 2026) ----------------------------------------------
+
+def test_a_hint_placed_after_a_placed_exercise_stands_after_it_in_its_section_on_every_route(client):
+    g = client.graph
+    add_exercise(g)
+    # 34, a hint (type advice) printed last in the detached proofs' section, naming the exercise 32
+    g.obj(34, R, 121, "advice", 9034, name="Hint", statement="Think of the open sets", order=34)
+    assert game_graph.resolve(g, knowledge_id=34)["section_id"] == 121 and g.positions(R, [34]) == ({34: 25}, 25)
+    place_book(g, {32: 10, 34: 32})
+    assert g._book_order(R)[:4] == [10, 32, 34, 11]
+    assert game_graph.resolve(g, knowledge_id=34)["section_id"] == 101  # 10's section, through 32
+    assert g.positions(R, [34, 11, 31]) == ({34: 3, 11: 4, 31: 25}, 25)
+    answer = client.get("/api/game/graph/section?knowledge_id=34", headers=HEADERS).json()
+    assert answer["section"]["section_id"] == 101
+    assert [(o["knowledge_id"], o["position"]) for o in answer["objects"]] == [(10, 1), (32, 2), (34, 3)]
+    shown = client.get("/api/game/graph/object?knowledge_id=34", headers=HEADERS).json()
+    assert (shown["object"]["section_id"], shown["object"]["position"], shown["object"]["book_count"]) == (101, 3, 25)
+    around = client.get("/api/game/graph/around?knowledge_id=11&before=2&after=0", headers=HEADERS).json()
+    assert [o["knowledge_id"] for o in around["before"]] == [32, 34]
+
+
+def test_a_pointer_on_a_type_neither_exercise_nor_advice_places_nothing_in_the_graph():
+    g = placed_graph(False)
+    g.obj(34, R, 121, "remark", 9034, order=34)
+    place_book(g, {34: 10})
+    assert g._book_order(R)[-2:] == [32, 34] and game_graph.resolve(g, knowledge_id=34)["section_id"] == 121

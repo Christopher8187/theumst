@@ -39,11 +39,13 @@ Migration 017 adds `book_game_read`, with `book_read`'s columns, for the answer 
 
 Since 0.0.21 the game's answer gives a book that holds a placement in placed order. An exercise's stored `source_metadata.put_after` names, by source key, the object it is read straight after ([ingestion](../ingestion.md)). `services/put_after.py` holds the one rule, which the game applies again to the answer:
 
-1. A pointer is kept when its object is an exercise, it names one active object of the book's answer (by its source key, held by no other object there), not the exercise itself, and following the pointers from the exercise never comes back to it. An exercise naming a member of such a circle keeps its pointer. Every other pointer is left out and its object stays where it is printed; a read never fails on one.
+1. A pointer is kept when its object is an exercise or a hint (type `advice`), it names one active object of the book's answer (by its source key, held by no other object there), not the exercise itself, and following the pointers from the exercise never comes back to it. An exercise naming a member of such a circle keeps its pointer. Every other pointer is left out and its object stays where it is printed; a read never fails on one.
 2. The objects without a kept pointer keep the printed order above.
 3. Each exercise with a kept pointer comes straight after the object it names. Exercises naming the same object follow it in printed order, each followed in turn by those naming it.
 4. A placed exercise is in the section of the object it follows; through a chain, that of the first object that is not itself placed. Every other object keeps its printed section.
 5. Labels, the stored order and the stored section stay as printed, and the rule given its own answer changes nothing.
+
+A hint, an object of type `advice`, is placed as an exercise is (30 November 2026, unreleased). Wherever this page speaks of an exercise's pointer, a placed exercise or its section, it means an exercise or a hint: a hint with a kept pointer comes straight after the object it names, in that object's section, carries `put_after` in the game's answer, holds `placed_section_id`, and counts in the upload's `put_after_count`. A pointer on any other type is left out.
 
 When the book holds a kept pointer, the game's `objects` come in placed order, each exercise whose pointer is kept adds `put_after`, the `id` of the object it names, and each crystal lists its members in placed order. `section_id` stays the printed section, from which the game works the placed one out again. A book without a kept pointer gets exactly the answer, bytes and version it got before. The Web Demo's answer never reads the key and does not change.
 

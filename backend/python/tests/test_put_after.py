@@ -2,9 +2,10 @@
 game's whole-book read, with stand-ins for PostgreSQL.
 
 put_after_cases.json is an identical copy of the cases the site and the game share
-(test_area/put-after-20261130/cases.json); UMST runs the same file through its own rule. The graph
-routes' placement is in test_game_graph.py, and test_put_after_postgres.py checks all of it against
-PostgreSQL through the application.
+(test_area/put-after-20261130/hints/cases.json: the first eight, and five with hints, 30 November
+2026); UMST runs the same file through its own rule. A hint, an object of type advice, is placed as an
+exercise is. The graph routes' placement is in test_game_graph.py, and test_put_after_postgres.py
+checks all of it against PostgreSQL through the application.
 """
 from __future__ import annotations
 
@@ -47,8 +48,9 @@ def fingerprint(built):
 
 def test_the_shared_cases_file_is_the_one_both_sides_keep():
     data = Path(__file__).with_name("put_after_cases.json").read_bytes()
-    assert hashlib.sha256(data).hexdigest() == "aedfbcb9da483b3be0b7c00a47c7d035ca9ff1d89b4b365007b05035b8573c58"
-    assert len(CASES) == 8
+    assert hashlib.sha256(data).hexdigest() == "2a1555e00d56a34d3db3a31b61dd3227d610b25e250ca559c4aa246030094401"
+    assert len(CASES) == 13
+    assert sum(any(item["type"] == "advice" for item in case["objects"]) for case in CASES) == 5
 
 
 @pytest.mark.parametrize("case", CASES, ids=[case["name"] for case in CASES])
@@ -66,8 +68,30 @@ def test_every_shared_case(case):
 
 def test_which_pointers_are_kept_in_the_broken_case():
     case = next(case for case in CASES if case["name"].startswith("broken pointers"))
-    # 1 is no exercise, 2 names a missing object, 3 itself, 4 and 5 a circle; 6 names a member of the circle
+    # 1 is neither an exercise nor a hint, 2 names a missing object, 3 itself, 4 and 5 a circle; 6 names a member
+    # of the circle
     assert put_after.placement(case["objects"]).kept == {6: 4}
+
+
+def test_which_pointers_are_kept_in_the_hint_cases():
+    kept = {case["name"]: put_after.placement(case["objects"]).kept for case in CASES}
+    assert kept["a hint follows its exercise, which follows its theorem; the next exercise stays where it is "
+                "printed"] == {3: 1, 4: 3}
+    assert kept["a hint may name any object; a definition that carries a pointer keeps its place"] == {2: 1}
+    # 2 and 3 name each other: a circle of an exercise and its hint; 5 names 2 and is kept
+    assert kept["an exercise and its hint that name each other both stay where they are printed; a second hint "
+                "that names the exercise is still placed"] == {5: 2}
+
+
+def test_only_the_types_exercise_and_advice_exactly_are_placed():
+    for type_, placed in (("exercise", True), ("advice", True), ("Advice", False), ("hint", False),
+                          ("supporting_exercise", False), ("remark", False), (None, False)):
+        objects = [{"id": 1, "type": "theorem", "section_id": 10, "put_after": None},
+                   {"id": 2, "type": "definition", "section_id": 10, "put_after": None},
+                   {"id": 3, "type": type_, "section_id": 20, "put_after": 1}]
+        answer = put_after.placement(objects)
+        assert answer.kept == ({3: 1} if placed else {}), type_
+        assert answer.order == ([(1, 10), (3, 10), (2, 10)] if placed else [(1, 10), (2, 10), (3, 20)]), type_
 
 
 def test_a_long_chain_is_placed_without_recursion():
@@ -119,6 +143,16 @@ def test_the_upload_of_common_md_is_taken():
     assert put_after.check_upload(UPLOAD) == {"scope-cd34:15": "scope-ab12:7"}
 
 
+def test_an_upload_with_marked_hints_is_taken():
+    # a hint after its exercise, a question's part 2 after part 1 with a hint between them, and a hint that
+    # names a theorem: the upload does not check what a hint names
+    objects = UPLOAD + [exercise("scope-cd34:16", "scope-cd34:15", type_="advice"),
+                        exercise("scope-cd34:17", "scope-cd34:15"),
+                        exercise("scope-cd34:18", "scope-ab12:7", type_="advice")]
+    assert put_after.check_upload(objects) == {"scope-cd34:15": "scope-ab12:7", "scope-cd34:16": "scope-cd34:15",
+                                               "scope-cd34:17": "scope-cd34:15", "scope-cd34:18": "scope-ab12:7"}
+
+
 def test_an_upload_without_the_key_or_with_null_has_no_pointer():
     plain = [{"source_key": "a", "type": "exercise", "source_metadata": {"order": [1]}},
              {"source_key": "b", "type": "exercise", "source_metadata": {"put_after": None}},
@@ -134,10 +168,20 @@ REFUSALS = [
     ("not_text", [exercise("x", 7)], None),
     ("not_text", [exercise("x", ["a"])], None),
     ("not_text", [exercise("x", True)], None),
-    ("not_exercise", [UPLOAD[0], exercise("x", "scope-ab12:7", type_="theorem")],
-     "Object 'x' is of type 'theorem'; only an exercise may carry source_metadata.put_after"),
-    ("not_exercise", [UPLOAD[0], exercise("x", "scope-ab12:7", type_="supporting_exercise")], None),
+    ("wrong_type", [UPLOAD[0], exercise("x", "scope-ab12:7", type_="theorem")],
+     "Object 'x' is of type 'theorem'; only an exercise or a hint (type advice) may carry source_metadata.put_after"),
+    ("wrong_type", [UPLOAD[0], exercise("x", "scope-ab12:7", type_="supporting_exercise")], None),
+    ("wrong_type", [UPLOAD[0], exercise("x", "scope-ab12:7", type_="definition")], None),
+    ("wrong_type", [UPLOAD[0], exercise("x", "scope-ab12:7", type_="Advice")],  # types are matched exactly
+     "Object 'x' is of type 'Advice'; only an exercise or a hint (type advice) may carry source_metadata.put_after"),
+    ("wrong_type", [UPLOAD[0], exercise("x", "scope-ab12:7", type_="hint")], None),
+    ("wrong_type", [UPLOAD[0], exercise("x", "scope-ab12:7", type_=None)],
+     "Object 'x' is of type 'just a statement'; only an exercise or a hint (type advice) may carry "
+     "source_metadata.put_after"),
+    ("not_text", [exercise("x", "", type_="advice")], None),
     ("itself", [exercise("x", "x")], "Object 'x': source_metadata.put_after names the object itself"),
+    ("itself", [exercise("x", "x", type_="advice")], None),
+    ("unknown_object", [exercise("x", "nowhere", type_="advice")], None),
     ("unknown_object", [exercise("x", "nowhere")],
      "Object 'x': source_metadata.put_after names 'nowhere', which is no object of this upload"),
     ("unknown_object", [UPLOAD[0], exercise("x", "scope-ab12:7 ")], None),  # source keys are matched exactly
@@ -147,6 +191,9 @@ REFUSALS = [
     ("circle", [exercise("a", "b"), exercise("b", "c"), exercise("c", "a")],
      "Object 'a': following source_metadata.put_after comes back to it: 'a' -> 'b' -> 'c' -> 'a'"),
     ("circle", [UPLOAD[0], exercise("d", "a"), exercise("a", "b"), exercise("b", "a")],
+     "Object 'a': following source_metadata.put_after comes back to it: 'a' -> 'b' -> 'a'"),
+    # an exercise and its hint that name each other
+    ("circle", [UPLOAD[0], exercise("a", "b"), exercise("b", "a", type_="advice")],
      "Object 'a': following source_metadata.put_after comes back to it: 'a' -> 'b' -> 'a'"),
 ]
 
@@ -218,6 +265,33 @@ def test_the_upload_answers_422_before_it_opens_a_transaction(monkeypatch):
                                    "message": "Object 'x': source_metadata.put_after names the object itself"}
 
 
+def test_the_key_on_another_type_answers_wrong_type_before_a_transaction_and_a_hint_passes_the_check(monkeypatch):
+    @contextmanager
+    def never():
+        raise AssertionError("a refused upload must store nothing")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(book_ingestion, "transaction", never)
+
+    async def seek(at):
+        return None
+
+    upload = SimpleNamespace(seek=seek, file=archive(manifest([UPLOAD[0], exercise("x", "scope-ab12:7",
+                                                                                     type_="remark")])))
+    with pytest.raises(HTTPException) as caught:
+        asyncio.run(book_ingestion.ingest_book_archive(upload))
+    assert caught.value.status_code == 422
+    assert caught.value.detail == {
+        "code": "put_after_invalid", "source_key": "x", "rule": "wrong_type",
+        "message": "Object 'x' is of type 'remark'; only an exercise or a hint (type advice) may carry "
+                   "source_metadata.put_after"}
+    # the same upload with the key on a hint passes the check and reaches the transaction
+    upload = SimpleNamespace(seek=seek, file=archive(manifest([UPLOAD[0], exercise("x", "scope-ab12:7",
+                                                                                     type_="advice")])))
+    with pytest.raises(AssertionError, match="a refused upload must store nothing"):
+        asyncio.run(book_ingestion.ingest_book_archive(upload))
+
+
 def test_the_upload_stores_the_placement_with_its_objects_and_answers_its_count():
     ingest = getsource(book_ingestion.ingest_book_archive)
     assert ingest.index("_validate_manifest(") < ingest.index("put_after.check_upload(") < ingest.index(
@@ -273,6 +347,19 @@ def test_refresh_fills_every_object_of_a_book_that_holds_a_placement(monkeypatch
     assert params == (18,) and "k.is_active" in read and "lk.language_id = 1" in read
     assert read.endswith("ORDER BY " + " ".join(put_after.PRINTED_ORDER.split()))
     assert "jsonb_typeof(k.source_metadata->'put_after') = 'string'" in read
+
+
+def test_refresh_stores_a_hints_placement_and_counts_it(monkeypatch):
+    written = []
+    monkeypatch.setattr(put_after, "execute_values",
+                        lambda cur, sql, values, template=None, page_size=None: written.append(values))
+    # 7 an exercise read after 5, 8 its hint read after 7, 9 a hint read after 6, which stays where it is printed;
+    # 10 a remark whose pointer is not kept
+    cur = Book([row(5, 10, "theorem", "t"), row(6, 10, "exercise", "d"), row(7, 30, "exercise", "e", "t"),
+                row(8, 30, "advice", "h", "e"), row(9, 30, "advice", "i", "d"), row(10, 30, "remark", "r", "t")])
+    assert put_after.refresh(cur, 18) == 3
+    [values] = written
+    assert values == [(5, 1, None), (7, 2, 10), (8, 3, 10), (6, 4, None), (9, 5, 10), (10, 6, None)]
 
 
 def test_refresh_of_a_book_without_a_placement_only_clears_what_is_set(monkeypatch):
@@ -338,6 +425,34 @@ def test_the_game_reads_a_placed_book_in_placed_order_with_put_after_and_the_pri
         item["id"]: item for item in plain["objects"]}
     for key in ("sections", "relations", "counts", "pages", "format", "grimoire_id", "graph_capability"):
         assert game[key] == plain[key], key
+
+
+def test_the_game_reads_a_placed_hint_in_placed_order_with_put_after_and_the_printed_section():
+    rows = placed_rows()  # 4 a hint (type advice) read after the exercise 2, which is read after 3
+    rows.objects[3]["type"] = "advice"
+    game = book_read.build_game(rows, 18).answer
+    assert [item["id"] for item in game["objects"]] == [3, 2, 4, 1]
+    by_id = {item["id"]: item for item in game["objects"]}
+    assert (by_id[2]["put_after"], by_id[4]["put_after"]) == (3, 2)
+    assert by_id[4]["type"] == "advice" and by_id[4]["section_id"] == 1801  # as printed
+    # a hint that names an object which stays where it is printed
+    rows = pointed({2: "key-4"})
+    rows.objects = [obj(3, 70), obj(1, 71), obj(2, 70, section_id=1802, type="advice"), obj(4, 72, role=None)]
+    game = book_read.build_game(rows, 18).answer
+    assert [item["id"] for item in game["objects"]] == [3, 1, 4, 2]
+    assert next(item for item in game["objects"] if item["id"] == 2)["put_after"] == 4
+
+
+def test_a_book_whose_hints_hold_only_pointers_that_cannot_be_kept_gives_the_bytes_it_gave_before():
+    def typed(rows):
+        for item in rows.objects:
+            item["type"] = "advice"
+        return rows
+
+    plain = book_read.build_game(typed(game_rows()), 18).body
+    # a circle of two hints, a hint naming itself, a hint naming no object of the book
+    for pointers in ({1: "key-2", 2: "key-1"}, {3: "key-3"}, {4: "key-99"}):
+        assert book_read.build_game(typed(pointed(pointers)), 18).body == plain, pointers
 
 
 def test_a_placed_crystal_lists_its_members_in_placed_order():

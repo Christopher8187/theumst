@@ -34,20 +34,27 @@ BACKUP = "0" * 64
 PRINTED = ["thm-a", "def-b", "thm-c", "ex-1", "ex-2", "ex-3", "ex-4"]
 POINTERS = {"ex-1": "thm-a", "ex-2": "ex-1", "ex-3": "thm-c"}
 PLACED = ["thm-a", "ex-1", "ex-2", "def-b", "thm-c", "ex-3", "ex-4"]
+# The same book with two hints (type advice, 30 November 2026): hint-1 printed between the parts ex-1 and ex-2
+# of one question and read after ex-1, before ex-2, which names ex-1 too; hint-4 read after ex-4, which stays
+# where it is printed.
+HINTED = ["thm-a", "def-b", "thm-c", "ex-1", "hint-1", "ex-2", "ex-3", "ex-4", "hint-4"]
+HINTS = {"ex-1": "thm-a", "hint-1": "ex-1", "ex-2": "ex-1", "ex-3": "thm-c", "hint-4": "ex-4"}
+HINTED_PLACED = ["thm-a", "ex-1", "hint-1", "ex-2", "def-b", "thm-c", "ex-3", "ex-4", "hint-4"]
 
 
-def manifest(book_key, pointers=POINTERS, *, objects=None):
+def manifest(book_key, pointers=POINTERS, *, objects=None, printed=PRINTED):
     """A shown book of two sections: s1 holds two theorems and a definition, s2 four exercises printed after
     them, three of which the pointers put after objects of s1 (ex-2 through ex-1). def-b and ex-1 share a
     crystal; ex-1, thm-c and ex-4 use thm-a."""
     if objects is None:
         objects = []
-        for place, key in enumerate(PRINTED, 1):
+        for place, key in enumerate(printed, 1):
             metadata = {"order": [place]}
             if key in pointers:
                 metadata["put_after"] = pointers[key]
             item = {"source_key": key, "section_source_key": "s1" if place <= 3 else "s2",
-                    "type": {"thm": "theorem", "def": "definition", "ex": "exercise"}[key.split("-")[0]],
+                    "type": {"thm": "theorem", "def": "definition", "ex": "exercise",
+                             "hint": "advice"}[key.split("-")[0]],
                     "label": key.upper(), "statement": f"Statement {key}.", "source_metadata": metadata}
             if key in ("def-b", "ex-1"):
                 item["crystal_source_key"] = f"{book_key}-shared"
@@ -64,7 +71,8 @@ def manifest(book_key, pointers=POINTERS, *, objects=None):
         "knowledge_graph": {
             "contract_version": 1, "graph_revision": "r1",
             "nodes": [{"knowledge_id": f"k-{key}", "object_source_key": key,
-                       "graph_role": "assessment" if key.startswith("ex-") else "backbone"} for key in keys],
+                       "graph_role": "assessment" if key.startswith("ex-") else
+                       "support" if key.startswith("hint-") else "backbone"} for key in keys],
             "relations": [{"source_knowledge_id": "k-thm-a", "target_knowledge_id": f"k-{key}",
                            "relation_type": "dependency"} for key in ("thm-c", "ex-1", "ex-4") if key in keys],
         },
@@ -256,7 +264,8 @@ def test_a_re_upload_without_put_after_clears_the_placement_and_keeps_the_web_de
 REFUSED = [
     ({"ex-1": ""}, "ex-1", "not_text"),
     ({"ex-1": 3}, "ex-1", "not_text"),
-    ({"thm-c": "thm-a"}, "thm-c", "not_exercise"),
+    ({"thm-c": "thm-a"}, "thm-c", "wrong_type"),
+    ({"def-b": "thm-a"}, "def-b", "wrong_type"),
     ({"ex-1": "ex-1"}, "ex-1", "itself"),
     ({"ex-1": "thm-z"}, "ex-1", "unknown_object"),
     ({"ex-1": "ex-2", "ex-2": "ex-3", "ex-3": "ex-1"}, "ex-1", "circle"),
@@ -359,3 +368,70 @@ def test_a_submission_takes_its_place_at_the_end_of_a_placed_book(client, publis
     assert game_book(client, player, grimoire_id)["objects"][-1]["id"] == added
     shown = graph(client, player, "object", knowledge_id=added)["object"]
     assert (shown["position"], shown["book_count"]) == (8, 8)
+
+
+# --- hints (type advice, 30 November 2026) ----------------------------------------------------------------
+
+def test_an_upload_with_marked_hints_stores_them_and_the_game_and_graph_read_them_placed(client, publisher, player):
+    receipt = upload(client, publisher, manifest(f"hinted-{uuid4().hex[:6]}", HINTS, printed=HINTED))
+    grimoire_id = receipt["grimoire_id"]
+    assert receipt["put_after_count"] == 5  # the hints counted with the exercises
+    ids, sections = ids_by_key(grimoire_id), section_ids(grimoire_id)
+    stored = placement(grimoire_id)
+    assert {key: stored[key][0] for key in HINTED} == {key: place for place, key in enumerate(HINTED_PLACED, 1)}
+    assert {key: stored[key][1] for key in HINTED} == {
+        key: None if key not in HINTS else sections["s2"] if key == "hint-4" else sections["s1"] for key in HINTED}
+    assert stored["hint-1"][2] == stored["hint-4"][2] == sections["s2"]  # the printed section stays
+    stored_metadata = sql_one("SELECT source_metadata AS m FROM knowledge WHERE knowledge_id = %s", (ids["hint-1"],))
+    assert stored_metadata["m"] == {"order": [5], "put_after": "ex-1"}  # stored as sent
+
+    game = game_book(client, player, grimoire_id)
+    assert game["version"] == game_row(grimoire_id)["version"] == receipt["book_game_read"]["version"]
+    assert [item["id"] for item in game["objects"]] == [ids[key] for key in HINTED_PLACED]
+    by_key = {item["source_key"]: item for item in game["objects"]}
+    assert {key: by_key[key].get("put_after") for key in HINTED} == {
+        key: ids[HINTS[key]] if key in HINTS else None for key in HINTED}
+    assert {key: "put_after" in by_key[key] for key in HINTED} == {key: key in HINTS for key in HINTED}
+    assert (by_key["hint-1"]["type"], by_key["hint-1"]["section_id"]) == ("advice", sections["s2"])  # as printed
+
+    names = {knowledge_id: key for key, knowledge_id in ids.items()}
+    shown = graph(client, player, "object", knowledge_id=ids["hint-1"])["object"]
+    assert (shown["section_id"], shown["position"], shown["book_count"]) == (sections["s1"], 3, 9)
+    section = graph(client, player, "section", knowledge_id=ids["hint-1"])
+    assert section["section"]["section_id"] == sections["s1"]
+    assert [(names[o["knowledge_id"]], o["position"]) for o in section["objects"]] == [
+        ("thm-a", 1), ("ex-1", 2), ("hint-1", 3), ("ex-2", 4), ("def-b", 5), ("thm-c", 6), ("ex-3", 7)]
+    around = graph(client, player, "around", knowledge_id=ids["ex-2"], before=2, after=0)
+    assert [names[o["knowledge_id"]] for o in around["before"]] == ["ex-1", "hint-1"]
+    last = graph(client, player, "object", knowledge_id=ids["hint-4"])["object"]
+    assert (last["section_id"], last["position"]) == (sections["s2"], 9)
+
+
+def test_a_re_upload_without_put_after_clears_a_hints_placement(client, publisher, player):
+    book = f"unhinted-{uuid4().hex[:6]}"
+    first = upload(client, publisher, manifest(book, HINTS, printed=HINTED))
+    grimoire_id = first["grimoire_id"]
+    assert first["put_after_count"] == 5 and placement(grimoire_id)["hint-1"][0] == 3
+    again = upload(client, publisher, manifest(book, pointers={}, printed=HINTED))
+    assert again["grimoire_id"] == grimoire_id and again["put_after_count"] == 0
+    assert {value[:2] for value in placement(grimoire_id).values()} == {(None, None)}
+    # the Web Demo's row never saw the pointers: the same version with them and without them
+    assert again["book_read"]["version"] == first["book_read"]["version"] == stored_row(grimoire_id)["version"]
+    ids = ids_by_key(grimoire_id)
+    game = game_book(client, player, grimoire_id)
+    assert [item["id"] for item in game["objects"]] == [ids[key] for key in HINTED]
+    assert all("put_after" not in item for item in game["objects"])
+    assert game["version"] != first["book_game_read"]["version"]
+    shown = graph(client, player, "object", knowledge_id=ids["hint-1"])["object"]
+    assert (shown["section_id"], shown["position"]) == (section_ids(grimoire_id)["s2"], 5)
+
+
+def test_put_after_on_neither_an_exercise_nor_a_hint_refuses_a_hinted_upload_and_stores_nothing(client, publisher):
+    book = f"wrong-{uuid4().hex[:6]}"
+    response = post(client, publisher, manifest(book, {**HINTS, "def-b": "thm-a"}, printed=HINTED))
+    assert response.status_code == 422
+    assert response.json()["detail"] == {
+        "code": "put_after_invalid", "source_key": "def-b", "rule": "wrong_type",
+        "message": "Object 'def-b' is of type 'definition'; only an exercise or a hint (type advice) may carry "
+                   "source_metadata.put_after"}
+    assert sql_one("SELECT count(*) AS n FROM grimoire WHERE source_key = %s", (book,))["n"] == 0

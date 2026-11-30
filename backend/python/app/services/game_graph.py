@@ -12,11 +12,11 @@ Arrows are the graph sidecar's (knowledge_graph_edge), kept per book: in `depend
 uses the source, in `supports` the source supports the target. Crystals join books. An object's
 place in its book is the reader order of the game's whole-book read: the printed order
 (book_read._OBJECTS), with put-after placement (30 November 2026) in a book that holds one, where an
-exercise the pipeline marks comes straight after the object it names. Every read here orders by
-knowledge.placed_order first, which services/put_after.py fills for such a book and leaves NULL in
-any other, so a book without placement is read as before. An object's `section_id` here is the
-section the reader meets it in: a placed exercise's is the section of the object it follows
-(knowledge.placed_section_id), every other object's its printed one.
+exercise or a hint (type advice) the pipeline marks comes straight after the object it names. Every
+read here orders by knowledge.placed_order first, which services/put_after.py fills for such a book
+and leaves NULL in any other, so a book without placement is read as before. An object's `section_id`
+here is the section the reader meets it in: a placed exercise's or hint's is the section of the object
+it follows (knowledge.placed_section_id), every other object's its printed one.
 
 Since 0.0.20 the closure, the crystal, uses and used-by take `max_chars` and `page`: an answer then stays
 within max_chars characters as the door hands it to an agent, and what does not fit comes on the next page.
@@ -155,7 +155,7 @@ JOIN grimoire g ON g.grimoire_id = s.grimoire_id AND g.source_metadata->>'demo' 
 # fills placed_order for every object of such a book), then book_read._OBJECTS' printed order, which alone
 # decides in a book without placement.
 _ORDER = f"""k.placed_order NULLS LAST, {put_after.PRINTED_ORDER}"""
-# The section the reader meets an object in: a placed exercise's placed section, else its printed one.
+# The section the reader meets an object in: a placed exercise's or hint's placed section, else its printed one.
 _SECTION = "COALESCE(k.placed_section_id, k.section_id)"
 
 _OBJECT_COLUMNS = f"""

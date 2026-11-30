@@ -102,7 +102,7 @@ WHERE s.grimoire_id = %s AND k.is_active
 # Kaicenat read it ("Theorem 2.4.1", "Example 2", "Proposition"), which the game shows beside the
 # name so that a reference such as "by Theorem 2.4.1" can be followed. The Web Demo's answer keeps
 # "label", the name or else that label, as before. Put-after placement (30 November 2026) reads each
-# object's stored put_after here too, the source key of the object an exercise is read after.
+# object's stored put_after here too, the source key of the object an exercise or a hint is read after.
 _TEXTS = f"""
 SELECT k.knowledge_id AS id, lk.statement, lk.working, lk.working_summary,
        NULLIF(btrim(lk.label), '') AS source_label, {put_after.POINTER_SQL} AS put_after
@@ -385,8 +385,8 @@ def figure(row: Mapping[str, Any]) -> dict[str, Any]:
 
 def _place(answer: dict[str, Any], pointers: Mapping[int, Any]) -> None:
     """Put the answer's objects in placed order, in place, when the book holds a kept pointer: each exercise
-    whose pointer is kept gains `put_after`, and each shared crystal lists its members in that order. Without
-    a kept pointer the answer is left exactly as it was."""
+    or hint whose pointer is kept gains `put_after`, and each shared crystal lists its members in that order.
+    Without a kept pointer the answer is left exactly as it was."""
     placed = put_after.placement(put_after.resolve(answer["objects"], pointers))
     if not placed.kept:
         return
@@ -411,10 +411,11 @@ def build_game(cur, grimoire_id: int) -> BuiltBookRead:
     always gives a new version, which is how the game learns an image's bytes changed.
 
     Put-after placement (30 November 2026): when the book holds a kept pointer (put_after.placement),
-    the objects come in placed order, each exercise whose pointer is kept carries `put_after`, the id
-    of the object it names, and a shared crystal's members follow that order. section_id stays the
-    printed section; the game works the placement out again from put_after and the order. A book
-    without a kept pointer gives exactly the answer it gave before, so its version does not change.
+    the objects come in placed order, each exercise or hint (type advice) whose pointer is kept carries
+    `put_after`, the id of the object it names, and a shared crystal's members follow that order.
+    section_id stays the printed section; the game works the placement out again from put_after and
+    the order. A book without a kept pointer gives exactly the answer it gave before, so its version
+    does not change.
     """
     answer = _answer(cur, grimoire_id)
 

@@ -1,5 +1,5 @@
 {
-  "about": "Shared cases for put_after placement, 30 November 2026. The site (Theumst) and the game (UMST) each keep an identical copy of this file and run every case. objects: a book's objects in printed order, with the fields of the game's whole-book read that the rule reads. put_after is the id of the object named, or null. placed: the order the reader meets them in, each as [id, section_id]. The rule is in COMMON.md beside this file.",
+  "about": "Shared cases for put_after placement, 30 November 2026, with the hint cases of the same day. The site (Theumst) and the game (UMST) each keep an identical copy of this file and run every case. objects: a book's objects in printed order, with the fields of the game's whole-book read that the rule reads. put_after is the id of the object named, or null. An exercise or a hint (type advice) may be placed. placed: the order the reader meets them in, each as [id, section_id]. The rule is in COMMON.md beside this file.",
   "cases": [
     {
       "name": "no exercise is placed: nothing moves",
@@ -73,7 +73,7 @@
       "placed": [[1, 10], [2, 20], [4, 20], [3, 20]]
     },
     {
-      "name": "broken pointers on a read are left out, one by one: not an exercise, a missing object, itself, a circle; an exercise that names a member of a circle is still placed",
+      "name": "broken pointers on a read are left out, one by one: neither an exercise nor a hint, a missing object, itself, a circle; an exercise that names a member of a circle is still placed",
       "objects": [
         {"id": 1, "type": "theorem", "section_id": 10, "put_after": 2},
         {"id": 2, "type": "exercise", "section_id": 10, "put_after": 99},
@@ -83,6 +83,60 @@
         {"id": 6, "type": "exercise", "section_id": 30, "put_after": 4}
       ],
       "placed": [[1, 10], [2, 10], [3, 20], [4, 20], [6, 20], [5, 20]]
+    },
+    {
+      "name": "a hint follows its exercise, which follows its theorem; the next exercise stays where it is printed",
+      "objects": [
+        {"id": 1, "type": "theorem", "section_id": 10, "put_after": null},
+        {"id": 2, "type": "definition", "section_id": 10, "put_after": null},
+        {"id": 3, "type": "exercise", "section_id": 30, "put_after": 1},
+        {"id": 4, "type": "advice", "section_id": 30, "put_after": 3},
+        {"id": 5, "type": "exercise", "section_id": 30, "put_after": null}
+      ],
+      "placed": [[1, 10], [3, 10], [4, 10], [2, 10], [5, 30]]
+    },
+    {
+      "name": "a hint follows an exercise that stays where it is printed",
+      "objects": [
+        {"id": 1, "type": "theorem", "section_id": 10, "put_after": null},
+        {"id": 2, "type": "exercise", "section_id": 20, "put_after": null},
+        {"id": 3, "type": "exercise", "section_id": 20, "put_after": null},
+        {"id": 4, "type": "advice", "section_id": 30, "put_after": 2}
+      ],
+      "placed": [[1, 10], [2, 20], [4, 20], [3, 20]]
+    },
+    {
+      "name": "the parts of one question with a hint between them: the hint and part 2 both name part 1 and follow it in their printed order",
+      "objects": [
+        {"id": 1, "type": "theorem", "section_id": 10, "put_after": null},
+        {"id": 2, "type": "definition", "section_id": 10, "put_after": null},
+        {"id": 3, "type": "exercise", "section_id": 30, "put_after": 1},
+        {"id": 4, "type": "advice", "section_id": 30, "put_after": 3},
+        {"id": 5, "type": "exercise", "section_id": 30, "put_after": 3},
+        {"id": 6, "type": "exercise", "section_id": 30, "put_after": null}
+      ],
+      "placed": [[1, 10], [3, 10], [4, 10], [5, 10], [2, 10], [6, 30]]
+    },
+    {
+      "name": "a hint may name any object; a definition that carries a pointer keeps its place",
+      "objects": [
+        {"id": 1, "type": "theorem", "section_id": 10, "put_after": null},
+        {"id": 2, "type": "advice", "section_id": 20, "put_after": 1},
+        {"id": 3, "type": "definition", "section_id": 20, "put_after": 1},
+        {"id": 4, "type": "exercise", "section_id": 20, "put_after": null}
+      ],
+      "placed": [[1, 10], [2, 10], [3, 20], [4, 20]]
+    },
+    {
+      "name": "an exercise and its hint that name each other both stay where they are printed; a second hint that names the exercise is still placed",
+      "objects": [
+        {"id": 1, "type": "theorem", "section_id": 10, "put_after": null},
+        {"id": 2, "type": "exercise", "section_id": 20, "put_after": 3},
+        {"id": 3, "type": "advice", "section_id": 20, "put_after": 2},
+        {"id": 4, "type": "definition", "section_id": 20, "put_after": null},
+        {"id": 5, "type": "advice", "section_id": 30, "put_after": 2}
+      ],
+      "placed": [[1, 10], [2, 20], [5, 20], [3, 20], [4, 20]]
     }
   ]
 }
