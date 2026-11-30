@@ -37,7 +37,7 @@ Migration 017 adds `book_game_read`, with `book_read`'s columns, for the answer 
 
 `image` is the image's `source_image_id` as text. `url` is `/api/v1/storage/<quoted storage_key>`, as the object view writes it. `caption` is `semantic_context_name`. `page` is the image metadata's `page` when a number, and `printed_page` its `printed_page` when a number or text, else null. `updated_at` is the image's, to the second. An upload rewrites every image's `updated_at`, so it always gives the game a new version: that is how the game learns an image's bytes changed under the same key. The version and gzip are made as above.
 
-Since put-after placement (30 November 2026, unreleased) the game's answer gives a book that holds a placement in placed order. An exercise's stored `source_metadata.put_after` names, by source key, the object it is read straight after ([ingestion](../ingestion.md)). `services/put_after.py` holds the one rule, which the game applies again to the answer:
+Since 0.0.21 the game's answer gives a book that holds a placement in placed order. An exercise's stored `source_metadata.put_after` names, by source key, the object it is read straight after ([ingestion](../ingestion.md)). `services/put_after.py` holds the one rule, which the game applies again to the answer:
 
 1. A pointer is kept when its object is an exercise, it names one active object of the book's answer (by its source key, held by no other object there), not the exercise itself, and following the pointers from the exercise never comes back to it. An exercise naming a member of such a circle keeps its pointer. Every other pointer is left out and its object stays where it is printed; a read never fails on one.
 2. The objects without a kept pointer keep the printed order above.
